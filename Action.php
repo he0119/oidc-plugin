@@ -100,8 +100,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             $user = Typecho_Widget::widget('Widget_User');
             $db = Typecho_Db::get();
             $query = $db->select()->from('typecho_users')
-                ->where('name = ?', $username)
-                ->orWhere('mail = ?', $username);
+                ->where('name = ?', $username);
 
             $result = $db->fetchRow($query);
 

@@ -106,48 +106,24 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             $result = $db->fetchRow($query);
 
             if ($result) {
-                // 用户存在，通过用户ID直接登录（无需密码）
-                //$user->useUidLogin($result['uid']);
+                // 用户存在，通过用户 ID 直接登录（无需密码）
                 $user->simpleLogin($result['uid'], false);
                 if ($user->hasLogin()) {
                     // 登录成功，跳转到首页
                     $adminUrl = Typecho_Common::url('admin/', $this->options->index);
                     $this->response->redirect($adminUrl);
                 } else {
-                    echo '会话或Cookie设置失败，无法登录';
+                    echo '会话或 Cookie 设置失败，无法登录';
                 }
 
             } else {
                 // 用户不存在
                 echo '该用户不存在';
-                //$this->response->redirect("https://blog.yanqingshan.com/");
             }
         } catch (Exception $e) {
             $this->loginError('登录过程中发生错误: ' . $e->getMessage());
         }
     }
-
-    //使用用户uid登录
-    private function useUidLogin($uid, $expire = 0)
-    {
-
-        $db = Typecho_Db::get();
-        $authCode = function_exists('openssl_random_pseudo_bytes') ?
-            bin2hex(openssl_random_pseudo_bytes(16)) : sha1(Typecho_Common::randString(20));
-        //$user = array('uid'=>$uid,'authCode'=>$authCode);
-
-        Typecho_Cookie::set('__typecho_uid', $uid, $expire);
-        Typecho_Cookie::set('__typecho_authCode', Typecho_Common::hash($authCode), $expire);
-
-        //更新最后登录时间以及验证码
-        $db->query($db
-            ->update('typecho_users')
-            ->expression('logged', 'activated')
-            ->rows(['authCode' => $authCode])
-            ->where('uid = ?', $uid));
-
-    }
-
 
     /**
      * 获取访问令牌

@@ -196,8 +196,6 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
         $ch = curl_init();
         curl_setopt($ch, CURLOPT_URL, $discoveryUrl);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
         curl_setopt($ch, CURLOPT_TIMEOUT, 10);
 
         $response = curl_exec($ch);

@@ -1,9 +1,10 @@
 # OIDC Plugin
 
-OpenID Connect的认证插件，允许用户通过OIDC提供商登录系统。
+OpenID Connect 的认证插件，允许用户通过 OIDC 提供商登录系统。
 
-## 插件分支
+## 使用
 
-- [oidc-wordpress-plugin](oidc-wordpress-plugin) WordPress插件
-- [OidcTypecho](OidcTypecho) Typecho插件
-
+```bash
+cd typecho/usr/plugins
+git clone https://github.com/he0119/typecho-oidc.git OidcTypecho
+```

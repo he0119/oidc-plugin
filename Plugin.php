@@ -139,8 +139,14 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
             return;
         }
 
-        // 生成state参数
+        // 生成 state 参数
         $state = bin2hex(random_bytes(16));
+        // 将 state 存储到 session 中，有效期 5 分钟
+        $stateData = array(
+            'value' => $state,
+            'expires_at' => time() + 300
+        );
+        Typecho_Cookie::set('oidc_state', json_encode($stateData), time() + 300);
 
         // 构建授权URL
         $redirectUri = $options->index . '/oidc/callback';

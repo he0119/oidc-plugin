@@ -27,14 +27,22 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
     {
         $options = Typecho_Widget::widget('Widget_Options');
         $pluginConfig = $options->plugin('OidcTypecho');
+
         // 获取code和state
         $code = $this->request->get('code');
         $state = $this->request->get('state');
+
         if (empty($code)) {
             $error = $this->request->get('error');
             $errorDescription = $this->request->get('error_description');
             $this->loginError("授权失败: {$error} - {$errorDescription}");
         }
+
+        // 验证 state 参数
+        if (!$this->verifyState($state)) {
+            $this->loginError('State 验证失败，可能存在 CSRF 攻击');
+        }
+
         // 获取token
         $token = $this->getAccessToken($code, $state);
 
@@ -319,6 +327,45 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         Typecho_Cookie::set($cacheKey, json_encode($cacheData), time() + 3600);
 
         return $discoveryData;
+    }
+
+
+    /**
+     * 验证 State 参数
+     * 
+     * @param string $state 接收到的 state 值
+     * @return bool 验证是否通过
+     */
+    private function verifyState($state)
+    {
+        if (empty($state)) {
+            return false;
+        }
+
+        // 从 Cookie 中获取存储的 state
+        $storedStateJson = Typecho_Cookie::get('oidc_state');
+        if (empty($storedStateJson)) {
+            return false;
+        }
+
+        $storedStateData = json_decode($storedStateJson, true);
+        if (json_last_error() !== JSON_ERROR_NONE || empty($storedStateData)) {
+            return false;
+        }
+
+        // 检查是否过期
+        if (time() > $storedStateData['expires_at']) {
+            Typecho_Cookie::delete('oidc_state');
+            return false;
+        }
+
+        // 比较 state 值（使用时间安全的比较方法）
+        $isValid = hash_equals($storedStateData['value'], $state);
+
+        // 验证后删除 state（一次性使用）
+        Typecho_Cookie::delete('oidc_state');
+
+        return $isValid;
     }
 
     /**

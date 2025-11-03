@@ -283,12 +283,14 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
      */
     private function getDiscoveryData($discoveryUrl)
     {
+        // 确保 session 已启动
+        $this->startSession();
+
         // 检查是否有缓存
         $cacheKey = 'oidc_discovery_' . md5($discoveryUrl);
-        $cachedData = Typecho_Cookie::get($cacheKey);
 
-        if ($cachedData) {
-            $data = json_decode($cachedData, true);
+        if (isset($_SESSION[$cacheKey])) {
+            $data = $_SESSION[$cacheKey];
             if ($data && isset($data['expires_at']) && $data['expires_at'] > time()) {
                 return $data['data'];
             }
@@ -313,16 +315,25 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             return false;
         }
 
-        // 缓存数据（1小时）
-        $cacheData = array(
+        // 缓存数据到 Session（1小时）
+        $_SESSION[$cacheKey] = array(
             'data' => $discoveryData,
             'expires_at' => time() + 3600
         );
-        Typecho_Cookie::set($cacheKey, json_encode($cacheData), time() + 3600);
 
         return $discoveryData;
     }
 
+
+    /**
+     * 启动 Session
+     */
+    private function startSession()
+    {
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+    }
 
     /**
      * 验证 State 参数
@@ -332,24 +343,26 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
      */
     private function verifyState($state)
     {
+        // 确保 session 已启动
+        $this->startSession();
+
         if (empty($state)) {
             return false;
         }
 
-        // 从 Cookie 中获取存储的 state
-        $storedStateJson = Typecho_Cookie::get('oidc_state');
-        if (empty($storedStateJson)) {
+        // 从 Session 中获取存储的 state
+        if (empty($_SESSION['oidc_state'])) {
             return false;
         }
 
-        $storedStateData = json_decode($storedStateJson, true);
-        if (json_last_error() !== JSON_ERROR_NONE || empty($storedStateData)) {
+        $storedStateData = $_SESSION['oidc_state'];
+        if (!is_array($storedStateData) || empty($storedStateData['value'])) {
             return false;
         }
 
         // 检查是否过期
         if (time() > $storedStateData['expires_at']) {
-            Typecho_Cookie::delete('oidc_state');
+            unset($_SESSION['oidc_state']);
             return false;
         }
 
@@ -357,7 +370,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         $isValid = hash_equals($storedStateData['value'], $state);
 
         // 验证后删除 state（一次性使用）
-        Typecho_Cookie::delete('oidc_state');
+        unset($_SESSION['oidc_state']);
 
         return $isValid;
     }

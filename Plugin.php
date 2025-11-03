@@ -139,14 +139,19 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
             return;
         }
 
+        // 确保 session 已启动
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+
         // 生成 state 参数
         $state = bin2hex(random_bytes(16));
-        // 将 state 存储到 session 中，有效期 5 分钟
-        $stateData = array(
+
+        // 将 state 存储到 Session 中，有效期 5 分钟
+        $_SESSION['oidc_state'] = array(
             'value' => $state,
             'expires_at' => time() + 300
         );
-        Typecho_Cookie::set('oidc_state', json_encode($stateData), time() + 300);
 
         // 构建授权URL
         $redirectUri = $options->index . '/oidc/callback';
@@ -181,12 +186,16 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
      */
     private static function getDiscoveryData($discoveryUrl)
     {
+        // 确保 session 已启动
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+
         // 检查是否有缓存
         $cacheKey = 'oidc_discovery_' . md5($discoveryUrl);
-        $cachedData = Typecho_Cookie::get($cacheKey);
 
-        if ($cachedData) {
-            $data = json_decode($cachedData, true);
+        if (isset($_SESSION[$cacheKey])) {
+            $data = $_SESSION[$cacheKey];
             if ($data && isset($data['expires_at']) && $data['expires_at'] > time()) {
                 return $data['data'];
             }
@@ -211,12 +220,11 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
             return false;
         }
 
-        // 缓存数据（1小时）
-        $cacheData = array(
+        // 缓存数据到 Session（1小时）
+        $_SESSION[$cacheKey] = array(
             'data' => $discoveryData,
             'expires_at' => time() + 3600
         );
-        Typecho_Cookie::set($cacheKey, json_encode($cacheData), time() + 3600);
 
         return $discoveryData;
     }

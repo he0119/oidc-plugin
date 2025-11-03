@@ -78,18 +78,14 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
     {
         // 这里需要根据实际返回的用户信息结构来调整
         // 假设用户信息中包含唯一标识字段username
-        if (empty($userInfo['preferred_username'])) {
+        if (empty($userInfo['username'])) {
             $this->loginError('用户信息不完整');
         }
 
-        $username = $userInfo['preferred_username'];
+        $username = $userInfo['username'];
 
         // 使用数组映射处理用户名
         $username = $this->mapUsername($username);
-
-        //$username = ($username == 'admin') ? 'xiaose' : $username;
-        //$username = ($username == 'yanqs') ? 'xiaose' : $username;
-        //echo $username;
 
         try {
             // 尝试获取用户

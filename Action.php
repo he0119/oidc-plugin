@@ -35,7 +35,9 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         if (empty($code)) {
             $error = $this->request->get('error');
             $errorDescription = $this->request->get('error_description');
-            $this->loginError("授权失败: {$error} - {$errorDescription}");
+            // 记录详细错误到日志（如果需要）
+            error_log("OIDC 授权失败: {$error} - {$errorDescription}");
+            $this->loginError('授权失败，请重试');
         }
 
         // 验证 state 参数
@@ -112,15 +114,17 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
                     $adminUrl = Typecho_Common::url('admin/', $this->options->index);
                     $this->response->redirect($adminUrl);
                 } else {
-                    echo '会话或 Cookie 设置失败，无法登录';
+                    $this->loginError('登录失败，请重试');
                 }
 
             } else {
                 // 用户不存在
-                echo '该用户不存在';
+                $this->loginError('登录失败，请联系管理员');
             }
         } catch (Exception $e) {
-            $this->loginError('登录过程中发生错误: ' . $e->getMessage());
+            // 记录详细错误到日志
+            error_log('OIDC 登录错误: ' . $e->getMessage());
+            $this->loginError('登录过程中发生错误，请稍后重试');
         }
     }
 

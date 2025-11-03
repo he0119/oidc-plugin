@@ -55,6 +55,20 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
 
     }
 
+
+    /**
+     * 显示登录错误信息并退出
+     * 
+     * @param string $message 错误信息
+     */
+    private function loginError($message)
+    {
+        echo '<h2>登录错误</h2>';
+        echo '<p>' . htmlspecialchars($message) . '</p>';
+        echo '<p><a href="' . Typecho_Common::url('/', $this->options->index) . '">返回首页</a></p>';
+        exit;
+    }
+
     /**
      * 处理用户登录
      * 

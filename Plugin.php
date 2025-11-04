@@ -4,10 +4,13 @@
  * 
  * @package OidcTypecho
  * @author 萧瑟
- * @version 1.3.0
+ * @version 1.4.0
  * @link https://blog.yanqingshan.com
  * 
  * 历史版本
+ * version 1.4.0 at 2025-11-04
+ * 实现 OIDC 绑定功能
+ * 
  * version 1.3.0 at 2025-11-04
  * 修复一些安全性问题
  * 优化加载速度
@@ -26,10 +29,76 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
         // 注册路由 - Typecho 1.2.1 兼容方式
         Helper::addRoute('oidc_login', '/oidc/login', 'OidcTypecho_Action', 'login');
         Helper::addRoute('oidc_callback', '/oidc/callback', 'OidcTypecho_Action', 'callback');
+        Helper::addRoute('oidc_unbind', '/oidc/unbind', 'OidcTypecho_Action', 'unbind');
+
+        // 创建 OIDC 绑定表
+        self::createBindingTable();
+
+        // 添加管理面板
+        Helper::addPanel(1, 'OidcTypecho/Panel.php', _t('OIDC 绑定'), _t('管理 OIDC 账户绑定'), 'subscriber');
+
         // 添加登录链接
         //Typecho_Plugin::factory('Widget_Archive')->bottom = array('OidcTypecho_Plugin', 'renderLoginButton');
         return _t('插件已激活，请配置 OAuth2 参数');
+    }
 
+    /**
+     * 创建 OIDC 绑定表
+     * 
+     * @access private
+     * @throws Typecho_Plugin_Exception
+     */
+    private static function createBindingTable()
+    {
+        $db = Typecho_Db::get();
+        $prefix = $db->getPrefix();
+        $adapter = $db->getAdapterName();
+
+        // 检查表是否已存在
+        $tableName = $prefix . 'oidc_bindings';
+
+        // 根据不同的数据库适配器创建表
+        if (strpos($adapter, 'Mysql') !== false || strpos($adapter, 'Pdo_Mysql') !== false) {
+            // MySQL
+            $sql = "CREATE TABLE IF NOT EXISTS `{$tableName}` (
+                `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+                `uid` int(10) unsigned NOT NULL,
+                `iss` varchar(255) NOT NULL COMMENT 'OIDC Issuer（身份提供商标识）',
+                `sub` varchar(255) NOT NULL COMMENT 'OIDC Subject（用户标识）',
+                `created_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `iss_sub` (`iss`, `sub`),
+                KEY `uid` (`uid`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;";
+        } elseif (strpos($adapter, 'SQLite') !== false || strpos($adapter, 'Pdo_SQLite') !== false) {
+            // SQLite
+            $sql = "CREATE TABLE IF NOT EXISTS `{$tableName}` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT,
+                `uid` INTEGER NOT NULL,
+                `iss` TEXT NOT NULL,
+                `sub` TEXT NOT NULL,
+                `created_at` INTEGER NOT NULL,
+                UNIQUE(`iss`, `sub`)
+            );";
+        } elseif (strpos($adapter, 'Pgsql') !== false || strpos($adapter, 'Pdo_Pgsql') !== false) {
+            // PostgreSQL
+            $sql = "CREATE TABLE IF NOT EXISTS {$tableName} (
+                id SERIAL PRIMARY KEY,
+                uid INTEGER NOT NULL,
+                iss VARCHAR(255) NOT NULL,
+                sub VARCHAR(255) NOT NULL,
+                created_at INTEGER NOT NULL,
+                UNIQUE(iss, sub)
+            );";
+        } else {
+            throw new Typecho_Plugin_Exception(_t('不支持的数据库类型'));
+        }
+
+        try {
+            $db->query($sql);
+        } catch (Exception $e) {
+            throw new Typecho_Plugin_Exception(_t('创建 OIDC 绑定表失败: ') . $e->getMessage());
+        }
     }
 
     /**
@@ -43,6 +112,14 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
         // 移除路由
         Helper::removeRoute('oidc_login');
         Helper::removeRoute('oidc_callback');
+        Helper::removeRoute('oidc_unbind');
+
+        // 移除管理面板
+        Helper::removePanel(1, 'OidcTypecho/Panel.php');
+
+        // 注意：不删除绑定表，以保留用户绑定数据
+        // 如需删除，可在此添加删除表的代码
+
         return _t('插件已禁用');
     }
 
@@ -68,7 +145,7 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
         $oidcSystemName = new Typecho_Widget_Helper_Form_Element_Text(
             'oidcSystemName',
             null,
-            '',
+            '单点登录',
             _t('OIDC 系统名称'),
             _t('例如: IAM、CAS')
         );
@@ -110,16 +187,6 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
             _t('OAuth2 作用域')
         );
         $form->addInput($scope);
-
-        // 添加用户名映射配置
-        $usernameMapping = new Typecho_Widget_Helper_Form_Element_Textarea(
-            'usernameMapping',
-            null,
-            "",
-            _t('用户名映射规则'),
-            _t('格式：OAuth2 用户名=Typecho 用户名，每行一个规则。例如：admin=zhangsan')
-        );
-        $form->addInput($usernameMapping);
 
     }
 

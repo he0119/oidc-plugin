@@ -4,11 +4,15 @@
  * 
  * @package OidcTypecho
  * @author 萧瑟
- * @version 1.3.0
+ * @version 1.4.0
  */
 class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
 {
-    // 实现Widget_ActionInterface接口的action方法
+    // ==================== 公共接口方法 ====================
+
+    /**
+     * 实现 Widget_ActionInterface 接口的 action 方法
+     */
     public function action()
     {
         // 必须实现此方法，但我们不需要在此处添加任何逻辑
@@ -20,6 +24,8 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
     public function execute()
     {
     }
+
+    // ==================== 公共操作方法 ====================
 
     /**
      * 登录跳转
@@ -87,7 +93,6 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         if (empty($code)) {
             $error = $this->request->get('error');
             $errorDescription = $this->request->get('error_description');
-            // 记录详细错误到日志（如果需要）
             error_log("OIDC 授权失败: {$error} - {$errorDescription}");
             $this->loginError('授权失败，请重试');
         }
@@ -98,100 +103,227 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         }
 
         // 获取 token
-        $token = $this->getAccessToken($code, $state);
+        $tokenData = $this->getAccessToken($code, $state, $options, $pluginConfig);
 
-        if (empty($token)) {
-            $this->loginError('获取访问令牌失败');
+        if (empty($tokenData) || empty($tokenData['access_token'])) {
+            $this->loginError('获取 Access Token 失败');
         }
 
-        // 获取用户信息
-        $userInfo = $this->getUserInfo($token);
+        // 使用 Access Token 获取用户信息
+        $userInfo = $this->getUserInfo($tokenData['access_token'], $pluginConfig);
         if (empty($userInfo)) {
             $this->loginError('获取用户信息失败');
         }
 
+        // 添加 issuer（从 discovery 获取）
+        if (empty($userInfo['iss'])) {
+            $discoveryData = $this->getDiscoveryData($pluginConfig->discoveryUrl);
+            if (!empty($discoveryData['issuer'])) {
+                $userInfo['iss'] = $discoveryData['issuer'];
+            }
+        }
+
         // 处理用户登录
-        $this->processUserLogin($userInfo);
-
-        //echo $code;
-
+        $this->processUserLogin($userInfo, $options);
     }
 
     /**
-     * 显示登录错误信息并退出
-     * 
-     * @param string $message 错误信息
+     * 解绑 OIDC 账户
      */
-    private function loginError($message)
+    public function unbind()
     {
-        echo '<h2>登录错误</h2>';
-        echo '<p>' . htmlspecialchars($message) . '</p>';
-        echo '<p><a href="' . Typecho_Common::url('/', $this->options->index) . '">返回首页</a></p>';
+        $options = Typecho_Widget::widget('Widget_Options');
+
+        // 检查用户是否登录
+        $user = Typecho_Widget::widget('Widget_User');
+        if (!$user->hasLogin()) {
+            $this->response->redirect(Typecho_Common::url('admin/login.php', $options->index));
+            exit;
+        }
+
+        // CSRF 保护
+        Typecho_Widget::widget('Widget_Security')->protect();
+
+        $bindingId = $this->request->get('binding_id');
+        if (empty($bindingId)) {
+            $bindingId = $this->request->post('binding_id');
+        }
+        $bindingId = intval($bindingId);
+
+        if ($bindingId <= 0) {
+            Typecho_Widget::widget('Widget_Notice')->set(_t('无效的绑定ID'), 'error');
+            $this->response->redirect(Typecho_Common::url('admin/extending.php?panel=OidcTypecho%2FPanel.php', $options->index));
+            exit;
+        }
+
+        try {
+            $db = Typecho_Db::get();
+            $prefix = $db->getPrefix();
+
+            // 确保只能解绑自己的账户
+            $db->query(
+                $db->delete($prefix . 'oidc_bindings')
+                    ->where('id = ?', $bindingId)
+                    ->where('uid = ?', $user->uid)
+            );
+
+            Typecho_Widget::widget('Widget_Notice')->set(_t('解绑成功'), 'success');
+        } catch (Exception $e) {
+            error_log('OIDC 解绑错误: ' . $e->getMessage());
+            Typecho_Widget::widget('Widget_Notice')->set(_t('解绑失败: ') . $e->getMessage(), 'error');
+        }
+
+        // 重定向回管理面板
+        $this->response->redirect(Typecho_Common::url('admin/extending.php?panel=OidcTypecho%2FPanel.php', $options->index));
         exit;
     }
+
+    // ==================== 私有核心业务方法 ====================
 
     /**
      * 处理用户登录
      * 
      * @param array $userInfo 用户信息
+     * @param Typecho_Widget $options Widget_Options 实例
      */
-    private function processUserLogin($userInfo)
+    private function processUserLogin($userInfo, $options)
     {
-        // 这里需要根据实际返回的用户信息结构来调整
-        // 假设用户信息中包含唯一标识字段 username
-        // https://github.com/tailscale/tsidp/blob/c6deaa84701d34a05d4532342af9305c2890cceb/server/userinfo.go#L23
-        // FIXME: 应该使用 preferred_username，但是 tsidp 目前没有返回这个字段而是返回的 username
-        if (empty($userInfo['username'])) {
-            $this->loginError('用户信息不完整');
+        // 检查是否有 sub 字段
+        if (empty($userInfo['sub'])) {
+            $this->loginError('用户信息中缺少 sub 字段');
         }
 
-        $username = $userInfo['username'];
+        // 检查是否有 iss 字段（OIDC issuer，作为 provider 标识）
+        if (empty($userInfo['iss'])) {
+            $this->loginError('用户信息中缺少 iss 字段');
+        }
 
-        // 使用数组映射处理用户名
-        $username = $this->mapUsername($username);
+        $sub = $userInfo['sub'];
+        $iss = $userInfo['iss']; // OIDC Issuer
+        $db = Typecho_Db::get();
+        $prefix = $db->getPrefix();
 
+        // 查找绑定关系（使用 iss + sub 组合）
         try {
-            // 尝试获取用户
-            $user = Typecho_Widget::widget('Widget_User');
-            $db = Typecho_Db::get();
-            $query = $db->select()->from('typecho_users')
-                ->where('name = ?', $username);
+            $binding = $db->fetchRow(
+                $db->select('uid')->from($prefix . 'oidc_bindings')
+                    ->where('iss = ?', $iss)
+                    ->where('sub = ?', $sub)
+            );
 
-            $result = $db->fetchRow($query);
+            if ($binding) {
+                // 找到绑定，重新生成 Session ID（防止 Session 固定攻击）
+                session_regenerate_id(true);
 
-            if ($result) {
-                // 用户存在，通过用户 ID 直接登录（无需密码）
-                $user->simpleLogin($result['uid'], false);
+                // 直接登录
+                $user = Typecho_Widget::widget('Widget_User');
+                $user->simpleLogin($binding['uid'], false);
+
                 if ($user->hasLogin()) {
-                    // 登录成功，跳转到首页
-                    $adminUrl = Typecho_Common::url('admin/', $this->options->index);
+                    // 登录成功，跳转到后台
+                    $adminUrl = Typecho_Common::url('admin/', $options->index);
                     $this->response->redirect($adminUrl);
                 } else {
                     $this->loginError('登录失败，请重试');
                 }
-
             } else {
-                // 用户不存在
-                $this->loginError('登录失败，请联系管理员');
+                // 未找到绑定关系，需要先绑定
+                $this->handleBinding($userInfo, $options);
             }
         } catch (Exception $e) {
-            // 记录详细错误到日志
             error_log('OIDC 登录错误: ' . $e->getMessage());
-            $this->loginError('登录过程中发生错误，请稍后重试');
+            $this->loginError('登录过程中发生错误,请稍后重试');
         }
     }
 
     /**
-     * 获取访问令牌
+     * 处理绑定流程
+     * 
+     * @param array $userInfo 用户信息
+     * @param Typecho_Widget $options Widget_Options 实例
+     */
+    private function handleBinding($userInfo, $options)
+    {
+        // 检查用户是否已经登录
+        $user = Typecho_Widget::widget('Widget_User');
+
+        if ($user->hasLogin()) {
+            // 用户已登录，直接执行绑定
+            $this->performBinding($userInfo, $user->uid, $options);
+            return;
+        }
+
+        // 用户未登录，提示需要先登录
+        $this->loginError('请先登录 Typecho 账户，然后在 OIDC 账户绑定管理页面进行绑定');
+    }
+
+    /**
+     * 执行绑定操作
+     * 
+     * @param array $userInfo OIDC 用户信息
+     * @param int $uid Typecho 用户 ID
+     * @param Typecho_Widget $options Widget_Options 实例
+     */
+    private function performBinding($userInfo, $uid, $options)
+    {
+        try {
+            $db = Typecho_Db::get();
+            $prefix = $db->getPrefix();
+
+            // 检查是否已经绑定（使用 iss + sub 组合）
+            $existingBinding = $db->fetchRow(
+                $db->select()->from($prefix . 'oidc_bindings')
+                    ->where('iss = ?', $userInfo['iss'])
+                    ->where('sub = ?', $userInfo['sub'])
+            );
+
+            if ($existingBinding) {
+                $this->loginError('该 OIDC 账户已被绑定到其他账户');
+            }
+
+            // 创建绑定
+            $db->query(
+                $db->insert($prefix . 'oidc_bindings')
+                    ->rows(array(
+                        'uid' => $uid,
+                        'iss' => $userInfo['iss'],
+                        'sub' => $userInfo['sub'],
+                        'created_at' => time()
+                    ))
+            );
+
+            // 确保用户已登录
+            $user = Typecho_Widget::widget('Widget_User');
+            if (!$user->hasLogin()) {
+                $user->simpleLogin($uid, false);
+            }
+
+            // 添加成功提示
+            Typecho_Widget::widget('Widget_Notice')->set(_t('OIDC 账户绑定成功'), 'success');
+
+            // 绑定成功，跳转到 OIDC 绑定管理面板
+            $panelUrl = Typecho_Common::url('admin/extending.php?panel=OidcTypecho%2FPanel.php', $options->index);
+            $this->response->redirect($panelUrl);
+
+        } catch (Exception $e) {
+            error_log('OIDC 绑定错误: ' . $e->getMessage());
+            $this->loginError('绑定过程中发生错误: ' . $e->getMessage());
+        }
+    }
+
+    // ==================== 私有 OIDC 协议方法 ====================
+
+    /**
+     * 获取访问令牌和 ID Token
      * 
      * @param string $code 授权码
-     * @return string|false 访问令牌或false
+     * @param string $state state 参数
+     * @param Typecho_Widget $options Widget_Options 实例
+     * @param object $pluginConfig 插件配置
+     * @return array|false 包含 access_token 和 id_token 的数组或 false
      */
-    private function getAccessToken($code, $state)
+    private function getAccessToken($code, $state, $options, $pluginConfig)
     {
-        $options = Typecho_Widget::widget('Widget_Options');
-        $pluginConfig = $options->plugin('OidcTypecho');
-
         // 确定 token 端点 URL
         if (!empty($pluginConfig->discoveryUrl)) {
             $discoveryData = $this->getDiscoveryData($pluginConfig->discoveryUrl);
@@ -210,24 +342,18 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         $authString = $pluginConfig->clientId . ':' . $pluginConfig->clientSecret;
         $authHeader = 'Basic ' . base64_encode($authString);
 
-
         $headers = array(
             'Authorization: ' . $authHeader,
             'Content-Type: application/x-www-form-urlencoded'
         );
 
-
-
         // 构建请求体
         $postData = array(
             'grant_type' => 'authorization_code',
-            //'scope'=>'all',
             'code' => $code,
             'redirect_uri' => $redirectUri,
             'scope' => $pluginConfig->scope
         );
-
-        //var_dump($postData);
 
         // 发送请求
         $ch = curl_init();
@@ -236,10 +362,20 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($postData));
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
 
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
         curl_close($ch);
+
+        if (!empty($curlError)) {
+            error_log('OIDC: 获取 Token 失败 - ' . $curlError);
+        }
 
         if ($httpCode != 200 || empty($response)) {
             return false;
@@ -251,56 +387,62 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             return false;
         }
 
-        return $responseData['access_token'];
+        return $responseData;
     }
 
     /**
-     * 获取用户信息
+     * 从 UserInfo 端点获取用户信息
      * 
-     * @param string $token 访问令牌
-     * @return array|false 用户信息数组或false
+     * @param string $accessToken Access Token
+     * @param object $pluginConfig 插件配置
+     * @return array|false 用户信息数组或 false
      */
-    private function getUserInfo($token)
+    private function getUserInfo($accessToken, $pluginConfig)
     {
-        $options = Typecho_Widget::widget('Widget_Options');
-        $pluginConfig = $options->plugin('OidcTypecho');
-
-        // 确定用户信息端点 URL
-        if (!empty($pluginConfig->discoveryUrl)) {
-            $discoveryData = $this->getDiscoveryData($pluginConfig->discoveryUrl);
-            if ($discoveryData && isset($discoveryData['userinfo_endpoint'])) {
-                $userInfoUrl = $discoveryData['userinfo_endpoint'];
-            } else {
-                return false;
-            }
-        } else {
-            $userInfoUrl = rtrim($pluginConfig->oauthUrl, '/') . '/oauth2/userinfo';
+        // 获取 UserInfo 端点
+        $discoveryData = $this->getDiscoveryData($pluginConfig->discoveryUrl);
+        if (empty($discoveryData['userinfo_endpoint'])) {
+            error_log('OIDC: 无法获取 UserInfo 端点');
+            return false;
         }
 
-        // 构建请求头
-        $headers = array(
-            'Authorization: Bearer ' . $token
-        );
-
-        // 发送请求
+        // 调用 UserInfo 端点
         $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $userInfoUrl);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+        curl_setopt($ch, CURLOPT_URL, $discoveryData['userinfo_endpoint']);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, array(
+            'Authorization: Bearer ' . $accessToken
+        ));
 
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
         curl_close($ch);
 
+        if (!empty($curlError)) {
+            error_log('OIDC: 获取 UserInfo 失败 - ' . $curlError);
+            return false;
+        }
 
         if ($httpCode != 200 || empty($response)) {
+            error_log('OIDC: UserInfo 端点返回错误: HTTP ' . $httpCode);
             return false;
         }
 
         $userInfo = json_decode($response, true);
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            error_log('OIDC: 无法解析 UserInfo 响应');
+            return false;
+        }
 
-
-        if (json_last_error() !== JSON_ERROR_NONE || empty($userInfo)) {
+        // 验证必需字段
+        if (empty($userInfo['sub'])) {
+            error_log('OIDC: UserInfo 缺少 sub 字段');
             return false;
         }
 
@@ -333,12 +475,20 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         curl_setopt($ch, CURLOPT_URL, $discoveryUrl);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
 
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
         curl_close($ch);
 
         if ($httpCode != 200 || empty($response)) {
+            if (!empty($curlError)) {
+                error_log('OIDC: 获取发现文档失败 - ' . $curlError);
+            }
             return false;
         }
 
@@ -356,16 +506,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         return $discoveryData;
     }
 
-
-    /**
-     * 启动 Session
-     */
-    private function startSession()
-    {
-        if (session_status() === PHP_SESSION_NONE) {
-            session_start();
-        }
-    }
+    // ==================== 私有验证和工具方法 ====================
 
     /**
      * 验证 State 参数
@@ -408,50 +549,38 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
     }
 
     /**
-     * 用户名映射处理
-     * 
-     * @param string $oauthUsername OAuth2 返回的用户名
-     * @return string 映射后的用户名
+     * 启动 Session
      */
-    private function mapUsername($oauthUsername)
+    private function startSession()
     {
-        $options = Typecho_Widget::widget('Widget_Options');
-        $pluginConfig = $options->plugin('OidcTypecho');
+        if (session_status() === PHP_SESSION_NONE) {
+            // 设置安全的 Session 配置
+            ini_set('session.cookie_httponly', 1);
+            ini_set('session.use_only_cookies', 1);
+            ini_set('session.cookie_samesite', 'Lax');
 
-        // 获取用户名映射配置
-        $mappingConfig = !empty($pluginConfig->usernameMapping) ? $pluginConfig->usernameMapping : '';
-
-        if (empty($mappingConfig)) {
-            // 如果没有配置映射规则，返回原用户名
-            return $oauthUsername;
-        }
-
-        // 将配置字符串转换为数组
-        $mappingLines = explode("\n", $mappingConfig);
-        $usernameMapping = array();
-
-        foreach ($mappingLines as $line) {
-            $line = trim($line);
-            if (empty($line) || strpos($line, '=') === false) {
-                continue; // 跳过空行或格式不正确的行
+            // 如果是 HTTPS，设置 secure 标志
+            if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
+                ini_set('session.cookie_secure', 1);
             }
 
-            list($oauthName, $typechoName) = explode('=', $line, 2);
-            $oauthName = trim($oauthName);
-            $typechoName = trim($typechoName);
-
-            if (!empty($oauthName) && !empty($typechoName)) {
-                $usernameMapping[$oauthName] = $typechoName;
-            }
+            session_start();
         }
-
-        // 检查是否有匹配的映射规则
-        if (isset($usernameMapping[$oauthUsername])) {
-            return $usernameMapping[$oauthUsername];
-        }
-
-        // 如果没有匹配的规则，返回原用户名
-        return $oauthUsername;
     }
 
+    /**
+     * 显示登录错误信息并退出
+     * 
+     * @param string $message 错误信息
+     */
+    private function loginError($message)
+    {
+        // 清理敏感的 Session 数据
+        $this->startSession();
+        unset($_SESSION['oidc_state']);
+
+        $errorMessage = $message;
+        include dirname(__FILE__) . '/error.php';
+        exit;
+    }
 }

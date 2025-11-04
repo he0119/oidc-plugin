@@ -4,10 +4,13 @@
  * 
  * @package OidcTypecho
  * @author 萧瑟
- * @version 1.3.0
+ * @version 1.4.0
  * @link https://blog.yanqingshan.com
  * 
  * 历史版本
+ * version 1.4.0 at 2025-11-04
+ * 实现 OIDC 绑定功能
+ * 
  * version 1.3.0 at 2025-11-04
  * 修复一些安全性问题
  * 优化加载速度

@@ -1,12 +1,4 @@
 <?php
-/**
- * OIDC 错误页面
- * 
- * @package OidcTypecho
- * @author 萧瑟
- * @version 1.3.0
- */
-
 if (!defined('__TYPECHO_ROOT_DIR__'))
     exit;
 

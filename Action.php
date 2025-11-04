@@ -4,7 +4,7 @@
  * 
  * @package OidcTypecho
  * @author 萧瑟
- * @version 1.3.0
+ * @version 1.4.0
  */
 class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
 {
@@ -102,7 +102,6 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         if (empty($code)) {
             $error = $this->request->get('error');
             $errorDescription = $this->request->get('error_description');
-            // 记录详细错误到日志（如果需要）
             error_log("OIDC 授权失败: {$error} - {$errorDescription}");
             $this->loginError('授权失败，请重试');
         }
@@ -112,24 +111,36 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             $this->loginError('State 验证失败，可能存在 CSRF 攻击');
         }
 
-        // 获取 token（包含 ID Token）
+        // 获取 token
         $tokenData = $this->getAccessToken($code, $state);
 
-        if (empty($tokenData) || empty($tokenData['id_token'])) {
-            $this->loginError('获取 ID Token 失败');
+        if (empty($tokenData) || empty($tokenData['access_token'])) {
+            $this->loginError('获取 Access Token 失败');
         }
 
-        // 验证并解析 ID Token
-        $userInfo = $this->verifyIdToken($tokenData['id_token']);
+        // 使用 Access Token 获取用户信息
+        $userInfo = $this->getUserInfoFromEndpoint($tokenData['access_token']);
         if (empty($userInfo)) {
-            $this->loginError('验证 ID Token 失败');
+            $this->loginError('获取用户信息失败');
+        }
+
+        // 验证 nonce（如果 ID Token 存在）
+        if (!empty($tokenData['id_token'])) {
+            if (!$this->verifyIdTokenNonce($tokenData['id_token'])) {
+                $this->loginError('Nonce 验证失败');
+            }
+        }
+
+        // 添加 issuer（从 discovery 获取）
+        if (empty($userInfo['iss'])) {
+            $discoveryData = $this->getDiscoveryData($pluginConfig->discoveryUrl);
+            if (!empty($discoveryData['issuer'])) {
+                $userInfo['iss'] = $discoveryData['issuer'];
+            }
         }
 
         // 处理用户登录
         $this->processUserLogin($userInfo);
-
-        //echo $code;
-
     }
 
     /**
@@ -392,26 +403,78 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
     }
 
     /**
-     * 验证并解析 ID Token
+     * 从 UserInfo 端点获取用户信息
      * 
-     * @param string $idToken ID Token (JWT)
+     * @param string $accessToken Access Token
      * @return array|false 用户信息数组或 false
      */
-    private function verifyIdToken($idToken)
+    private function getUserInfoFromEndpoint($accessToken)
     {
         $options = Typecho_Widget::widget('Widget_Options');
         $pluginConfig = $options->plugin('OidcTypecho');
 
+        // 获取 UserInfo 端点
+        $discoveryData = $this->getDiscoveryData($pluginConfig->discoveryUrl);
+        if (empty($discoveryData['userinfo_endpoint'])) {
+            error_log('OIDC: 无法获取 UserInfo 端点');
+            return false;
+        }
+
+        // 调用 UserInfo 端点
+        $ch = curl_init();
+        curl_setopt($ch, CURLOPT_URL, $discoveryData['userinfo_endpoint']);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, array(
+            'Authorization: Bearer ' . $accessToken
+        ));
+
+        $response = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
+        curl_close($ch);
+
+        if (!empty($curlError)) {
+            error_log('OIDC: 获取 UserInfo 失败 - ' . $curlError);
+            return false;
+        }
+
+        if ($httpCode != 200 || empty($response)) {
+            error_log('OIDC: UserInfo 端点返回错误: HTTP ' . $httpCode);
+            return false;
+        }
+
+        $userInfo = json_decode($response, true);
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            error_log('OIDC: 无法解析 UserInfo 响应');
+            return false;
+        }
+
+        // 验证必需字段
+        if (empty($userInfo['sub'])) {
+            error_log('OIDC: UserInfo 缺少 sub 字段');
+            return false;
+        }
+
+        return $userInfo;
+    }
+
+    /**
+     * 验证 ID Token 中的 Nonce（仅用于防重放攻击）
+     * 
+     * @param string $idToken ID Token (JWT)
+     * @return bool 验证是否通过
+     */
+    private function verifyIdTokenNonce($idToken)
+    {
         // 解析 JWT（ID Token）
         $parts = explode('.', $idToken);
         if (count($parts) !== 3) {
             error_log('OIDC: ID Token 格式错误');
-            return false;
-        }
-
-        // 验证 JWT 签名
-        if (!$this->verifyJwtSignature($idToken, $parts)) {
-            error_log('OIDC: ID Token 签名验证失败');
             return false;
         }
 
@@ -424,298 +487,9 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             return false;
         }
 
-        // 验证必需的声明
-        if (empty($claims['sub']) || empty($claims['iss'])) {
-            error_log('OIDC: ID Token 缺少必需的声明');
-            return false;
-        }
-
-        // 验证 issuer
-        if (!empty($pluginConfig->discoveryUrl)) {
-            $discoveryData = $this->getDiscoveryData($pluginConfig->discoveryUrl);
-            if ($discoveryData && isset($discoveryData['issuer'])) {
-                if ($claims['iss'] !== $discoveryData['issuer']) {
-                    error_log('OIDC: ID Token issuer 不匹配');
-                    return false;
-                }
-            }
-        }
-
-        // 验证 audience（可能是字符串或数组）
-        if (empty($claims['aud'])) {
-            error_log('OIDC: ID Token 缺少 audience');
-            return false;
-        }
-
-        $audValid = false;
-        if (is_array($claims['aud'])) {
-            // audience 是数组，检查是否包含 client_id
-            $audValid = in_array($pluginConfig->clientId, $claims['aud'], true);
-        } else {
-            // audience 是字符串，直接比较
-            $audValid = ($claims['aud'] === $pluginConfig->clientId);
-        }
-
-        if (!$audValid) {
-            error_log('OIDC: ID Token audience 不匹配');
-            return false;
-        }
-
-        // 验证过期时间
-        if (empty($claims['exp']) || $claims['exp'] < time()) {
-            error_log('OIDC: ID Token 已过期');
-            return false;
-        }
-
-        // 验证 issued at 时间（防止使用未来的 token）
-        if (!empty($claims['iat']) && $claims['iat'] > time() + 60) {
-            error_log('OIDC: ID Token iat 无效');
-            return false;
-        }
-
         // 验证 nonce（防止重放攻击）
-        if (!$this->verifyNonce(isset($claims['nonce']) ? $claims['nonce'] : null)) {
-            error_log('OIDC: Nonce 验证失败');
-            return false;
-        }
-
-        // 返回用户信息
-        return $claims;
-    }
-
-    /**
-     * 验证 JWT 签名
-     * 
-     * @param string $idToken 完整的 ID Token
-     * @param array $parts JWT 的三个部分
-     * @return bool 签名是否有效
-     */
-    private function verifyJwtSignature($idToken, $parts)
-    {
-        $options = Typecho_Widget::widget('Widget_Options');
-        $pluginConfig = $options->plugin('OidcTypecho');
-
-        // 解码 header
-        $header = json_decode(base64_decode(strtr($parts[0], '-_', '+/')), true);
-        if (json_last_error() !== JSON_ERROR_NONE || empty($header['alg'])) {
-            error_log('OIDC: 无法解析 JWT header');
-            return false;
-        }
-
-        // 只允许安全的签名算法
-        $allowedAlgorithms = array('RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'ES512');
-        if (!in_array($header['alg'], $allowedAlgorithms, true)) {
-            error_log('OIDC: 不支持的签名算法: ' . $header['alg']);
-            return false;
-        }
-
-        // 获取 JWKS（JSON Web Key Set）
-        $jwks = $this->getJwks();
-        if (empty($jwks)) {
-            error_log('OIDC: 无法获取 JWKS');
-            return false;
-        }
-
-        // 查找匹配的密钥
-        $kid = isset($header['kid']) ? $header['kid'] : null;
-        $publicKey = $this->findPublicKey($jwks, $kid, $header['alg']);
-
-        if (empty($publicKey)) {
-            error_log('OIDC: 未找到匹配的公钥');
-            return false;
-        }
-
-        // 验证签名
-        $signatureInput = $parts[0] . '.' . $parts[1];
-        $signature = base64_decode(strtr($parts[2], '-_', '+/'));
-
-        $algorithm = $this->getOpenSSLAlgorithm($header['alg']);
-        if (empty($algorithm)) {
-            error_log('OIDC: 无法映射签名算法');
-            return false;
-        }
-
-        $result = openssl_verify($signatureInput, $signature, $publicKey, $algorithm);
-
-        return $result === 1;
-    }
-
-    /**
-     * 获取 JWKS（JSON Web Key Set）
-     * 
-     * @return array|false JWKS 数据或 false
-     */
-    private function getJwks()
-    {
-        $options = Typecho_Widget::widget('Widget_Options');
-        $pluginConfig = $options->plugin('OidcTypecho');
-
-        // 确保 session 已启动
-        $this->startSession();
-
-        // 检查缓存
-        $cacheKey = 'oidc_jwks';
-        if (isset($_SESSION[$cacheKey])) {
-            $data = $_SESSION[$cacheKey];
-            if ($data && isset($data['expires_at']) && $data['expires_at'] > time()) {
-                return $data['data'];
-            }
-        }
-
-        // 获取 JWKS URI
-        $discoveryData = $this->getDiscoveryData($pluginConfig->discoveryUrl);
-        if (empty($discoveryData['jwks_uri'])) {
-            return false;
-        }
-
-        // 获取 JWKS
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $discoveryData['jwks_uri']);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
-
-        $response = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-
-        if ($httpCode != 200 || empty($response)) {
-            return false;
-        }
-
-        $jwks = json_decode($response, true);
-        if (json_last_error() !== JSON_ERROR_NONE || empty($jwks['keys'])) {
-            return false;
-        }
-
-        // 缓存 JWKS（1 小时）
-        $_SESSION[$cacheKey] = array(
-            'data' => $jwks,
-            'expires_at' => time() + 3600
-        );
-
-        return $jwks;
-    }
-
-    /**
-     * 查找匹配的公钥
-     * 
-     * @param array $jwks JWKS 数据
-     * @param string|null $kid Key ID
-     * @param string $alg 算法
-     * @return string|false 公钥或 false
-     */
-    private function findPublicKey($jwks, $kid, $alg)
-    {
-        if (empty($jwks['keys'])) {
-            return false;
-        }
-
-        foreach ($jwks['keys'] as $key) {
-            // 检查 kid（如果提供）
-            if ($kid !== null && isset($key['kid']) && $key['kid'] !== $kid) {
-                continue;
-            }
-
-            // 检查算法
-            if (isset($key['alg']) && $key['alg'] !== $alg) {
-                continue;
-            }
-
-            // 检查用途
-            if (isset($key['use']) && $key['use'] !== 'sig') {
-                continue;
-            }
-
-            // 只支持 RSA 密钥
-            if ($key['kty'] !== 'RSA') {
-                continue;
-            }
-
-            // 构建 PEM 格式的公钥
-            if (empty($key['n']) || empty($key['e'])) {
-                continue;
-            }
-
-            return $this->buildRsaPublicKey($key['n'], $key['e']);
-        }
-
-        return false;
-    }
-
-    /**
-     * 构建 RSA 公钥（PEM 格式）
-     * 
-     * @param string $n Base64url 编码的模数
-     * @param string $e Base64url 编码的指数
-     * @return string PEM 格式的公钥
-     */
-    private function buildRsaPublicKey($n, $e)
-    {
-        $n = base64_decode(strtr($n, '-_', '+/'));
-        $e = base64_decode(strtr($e, '-_', '+/'));
-
-        // 构建 ASN.1 序列
-        $modulus = $this->encodeAsn1Length(strlen($n)) . $n;
-        $exponent = $this->encodeAsn1Length(strlen($e)) . $e;
-
-        $sequence = chr(0x02) . $modulus . chr(0x02) . $exponent;
-        $sequence = chr(0x30) . $this->encodeAsn1Length(strlen($sequence)) . $sequence;
-
-        // RSA 公钥的 OID
-        $oid = pack('H*', '300d06092a864886f70d0101010500');
-        $bitString = chr(0x00) . $sequence;
-        $bitString = chr(0x03) . $this->encodeAsn1Length(strlen($bitString)) . $bitString;
-
-        $publicKey = $oid . $bitString;
-        $publicKey = chr(0x30) . $this->encodeAsn1Length(strlen($publicKey)) . $publicKey;
-
-        // 转换为 PEM 格式
-        $pem = "-----BEGIN PUBLIC KEY-----\n";
-        $pem .= chunk_split(base64_encode($publicKey), 64, "\n");
-        $pem .= "-----END PUBLIC KEY-----\n";
-
-        return $pem;
-    }
-
-    /**
-     * ASN.1 长度编码
-     * 
-     * @param int $length 长度
-     * @return string 编码后的长度
-     */
-    private function encodeAsn1Length($length)
-    {
-        if ($length < 128) {
-            return chr($length);
-        }
-
-        $encoded = '';
-        $temp = $length;
-        while ($temp > 0) {
-            $encoded = chr($temp & 0xFF) . $encoded;
-            $temp >>= 8;
-        }
-
-        return chr(0x80 | strlen($encoded)) . $encoded;
-    }
-
-    /**
-     * 获取 OpenSSL 签名算法
-     * 
-     * @param string $alg JWT 算法
-     * @return int|false OpenSSL 算法常量或 false
-     */
-    private function getOpenSSLAlgorithm($alg)
-    {
-        $algorithms = array(
-            'RS256' => OPENSSL_ALGO_SHA256,
-            'RS384' => OPENSSL_ALGO_SHA384,
-            'RS512' => OPENSSL_ALGO_SHA512,
-        );
-
-        return isset($algorithms[$alg]) ? $algorithms[$alg] : false;
+        $nonce = isset($claims['nonce']) ? $claims['nonce'] : null;
+        return $this->verifyNonce($nonce);
     }
 
     /**

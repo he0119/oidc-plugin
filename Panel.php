@@ -1,12 +1,4 @@
 <?php
-/**
- * OIDC 绑定管理面板
- * 
- * @package OidcTypecho
- * @author 萧瑟
- * @version 1.3.0
- */
-
 if (!defined('__TYPECHO_ROOT_DIR__'))
     exit;
 
@@ -104,9 +96,7 @@ $systemName = !empty($pluginConfig->oidcSystemName) ? $pluginConfig->oidcSystemN
                                     </td>
                                     <td>
                                         <code
-                                            style="background: #f5f5f5; padding: 2px 6px; border-radius: 3px; font-size: 12px;">
-                                                                                                            <?php echo htmlspecialchars($binding['sub']); ?>
-                                                                                                        </code>
+                                            style="background: #f5f5f5; padding: 2px 6px; border-radius: 3px; font-size: 12px;"><?php echo htmlspecialchars($binding['sub']); ?></code>
                                     </td>
                                     <td class="kit-hidden-mb">
                                         <?php echo date('Y-m-d H:i:s', $binding['created_at']); ?>

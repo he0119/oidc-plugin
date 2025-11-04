@@ -46,17 +46,12 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         // 确保 session 已启动
         $this->startSession();
 
-        // 生成 state 和 nonce 参数
+        // 生成 state 参数
         $state = bin2hex(random_bytes(16));
-        $nonce = bin2hex(random_bytes(16));
 
-        // 将 state 和 nonce 存储到 Session 中，有效期 5 分钟
+        // 将 state 存储到 Session 中，有效期 5 分钟
         $_SESSION['oidc_state'] = array(
             'value' => $state,
-            'expires_at' => time() + 300
-        );
-        $_SESSION['oidc_nonce'] = array(
-            'value' => $nonce,
             'expires_at' => time() + 300
         );
 
@@ -81,7 +76,6 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         $authorizeUrl .= '&redirect_uri=' . urlencode($redirectUri);
         $authorizeUrl .= '&scope=' . urlencode($pluginConfig->scope);
         $authorizeUrl .= '&state=' . urlencode($state);
-        $authorizeUrl .= '&nonce=' . urlencode($nonce);
 
         // 重定向到 OAuth2 授权页面
         $this->response->redirect($authorizeUrl);
@@ -122,13 +116,6 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         $userInfo = $this->getUserInfoFromEndpoint($tokenData['access_token']);
         if (empty($userInfo)) {
             $this->loginError('获取用户信息失败');
-        }
-
-        // 验证 nonce（如果 ID Token 存在）
-        if (!empty($tokenData['id_token'])) {
-            if (!$this->verifyIdTokenNonce($tokenData['id_token'])) {
-                $this->loginError('Nonce 验证失败');
-            }
         }
 
         // 添加 issuer（从 discovery 获取）
@@ -395,7 +382,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
 
         $responseData = json_decode($response, true);
 
-        if (json_last_error() !== JSON_ERROR_NONE || empty($responseData['id_token'])) {
+        if (json_last_error() !== JSON_ERROR_NONE || empty($responseData['access_token'])) {
             return false;
         }
 
@@ -461,35 +448,6 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         }
 
         return $userInfo;
-    }
-
-    /**
-     * 验证 ID Token 中的 Nonce（仅用于防重放攻击）
-     * 
-     * @param string $idToken ID Token (JWT)
-     * @return bool 验证是否通过
-     */
-    private function verifyIdTokenNonce($idToken)
-    {
-        // 解析 JWT（ID Token）
-        $parts = explode('.', $idToken);
-        if (count($parts) !== 3) {
-            error_log('OIDC: ID Token 格式错误');
-            return false;
-        }
-
-        // 解码 payload
-        $payload = base64_decode(strtr($parts[1], '-_', '+/'));
-        $claims = json_decode($payload, true);
-
-        if (json_last_error() !== JSON_ERROR_NONE || empty($claims)) {
-            error_log('OIDC: 无法解析 ID Token payload');
-            return false;
-        }
-
-        // 验证 nonce（防止重放攻击）
-        $nonce = isset($claims['nonce']) ? $claims['nonce'] : null;
-        return $this->verifyNonce($nonce);
     }
 
     /**
@@ -592,46 +550,6 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
     }
 
     /**
-     * 验证 Nonce 参数
-     * 
-     * @param string|null $nonce 接收到的 nonce 值
-     * @return bool 验证是否通过
-     */
-    private function verifyNonce($nonce)
-    {
-        // 确保 session 已启动
-        $this->startSession();
-
-        if (empty($nonce)) {
-            return false;
-        }
-
-        // 从 Session 中获取存储的 nonce
-        if (empty($_SESSION['oidc_nonce'])) {
-            return false;
-        }
-
-        $storedNonceData = $_SESSION['oidc_nonce'];
-        if (!is_array($storedNonceData) || empty($storedNonceData['value'])) {
-            return false;
-        }
-
-        // 检查是否过期
-        if (time() > $storedNonceData['expires_at']) {
-            unset($_SESSION['oidc_nonce']);
-            return false;
-        }
-
-        // 比较 nonce 值（使用时间安全的比较方法）
-        $isValid = hash_equals($storedNonceData['value'], $nonce);
-
-        // 验证后删除 nonce（一次性使用）
-        unset($_SESSION['oidc_nonce']);
-
-        return $isValid;
-    }
-
-    /**
      * 启动 Session
      */
     private function startSession()
@@ -661,7 +579,6 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         // 清理敏感的 Session 数据
         $this->startSession();
         unset($_SESSION['oidc_state']);
-        unset($_SESSION['oidc_nonce']);
 
         $errorMessage = $message;
         include dirname(__FILE__) . '/error.php';

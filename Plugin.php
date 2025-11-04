@@ -33,6 +33,9 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
         // 添加用户登录成功后的钩子，用于检查是否有待绑定的 OIDC 账户
         Typecho_Plugin::factory('Widget_User')->loginSucceed = array('OidcTypecho_Plugin', 'onLoginSucceed');
 
+        // 添加管理面板
+        Helper::addPanel(1, 'OidcTypecho/Panel.php', _t('OIDC 绑定'), _t('管理 OIDC 账户绑定'), 'subscriber');
+
         // 添加登录链接
         //Typecho_Plugin::factory('Widget_Archive')->bottom = array('OidcTypecho_Plugin', 'renderLoginButton');
         return _t('插件已激活，请配置 OAuth2 参数');
@@ -108,6 +111,9 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
         // 移除路由
         Helper::removeRoute('oidc_login');
         Helper::removeRoute('oidc_callback');
+
+        // 移除管理面板
+        Helper::removePanel(1, 'OidcTypecho/Panel.php');
 
         // 注意：不删除绑定表，以保留用户绑定数据
         // 如需删除，可在此添加删除表的代码

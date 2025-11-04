@@ -180,20 +180,20 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
                 }
             } else {
                 // 未找到绑定关系，需要先绑定
-                $this->showBindingPage($userInfo);
+                $this->handleBinding($userInfo);
             }
         } catch (Exception $e) {
             error_log('OIDC Sub 绑定登录错误: ' . $e->getMessage());
-            $this->loginError('登录过程中发生错误，请稍后重试');
+            $this->loginError('登录过程中发生错误,请稍后重试');
         }
     }
 
     /**
-     * 处理绑定逻辑
+     * 处理绑定流程
      * 
      * @param array $userInfo 用户信息
      */
-    private function showBindingPage($userInfo)
+    private function handleBinding($userInfo)
     {
         // 检查用户是否已经登录
         $user = Typecho_Widget::widget('Widget_User');

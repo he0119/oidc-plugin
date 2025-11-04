@@ -58,10 +58,11 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
             $sql = "CREATE TABLE IF NOT EXISTS `{$tableName}` (
                 `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
                 `uid` int(10) unsigned NOT NULL,
-                `sub` varchar(255) NOT NULL,
+                `iss` varchar(255) NOT NULL COMMENT 'OIDC Issuer（身份提供商标识）',
+                `sub` varchar(255) NOT NULL COMMENT 'OIDC Subject（用户标识）',
                 `created_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`id`),
-                UNIQUE KEY `sub` (`sub`),
+                UNIQUE KEY `iss_sub` (`iss`, `sub`),
                 KEY `uid` (`uid`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;";
         } elseif (strpos($adapter, 'SQLite') !== false || strpos($adapter, 'Pdo_SQLite') !== false) {
@@ -69,16 +70,20 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
             $sql = "CREATE TABLE IF NOT EXISTS `{$tableName}` (
                 `id` INTEGER PRIMARY KEY AUTOINCREMENT,
                 `uid` INTEGER NOT NULL,
-                `sub` TEXT NOT NULL UNIQUE,
-                `created_at` INTEGER NOT NULL
+                `iss` TEXT NOT NULL,
+                `sub` TEXT NOT NULL,
+                `created_at` INTEGER NOT NULL,
+                UNIQUE(`iss`, `sub`)
             );";
         } elseif (strpos($adapter, 'Pgsql') !== false || strpos($adapter, 'Pdo_Pgsql') !== false) {
             // PostgreSQL
             $sql = "CREATE TABLE IF NOT EXISTS {$tableName} (
                 id SERIAL PRIMARY KEY,
                 uid INTEGER NOT NULL,
-                sub VARCHAR(255) NOT NULL UNIQUE,
-                created_at INTEGER NOT NULL
+                iss VARCHAR(255) NOT NULL,
+                sub VARCHAR(255) NOT NULL,
+                created_at INTEGER NOT NULL,
+                UNIQUE(iss, sub)
             );";
         } else {
             throw new Typecho_Plugin_Exception(_t('不支持的数据库类型'));

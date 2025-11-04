@@ -142,14 +142,21 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             $this->loginError('用户信息中缺少 sub 字段');
         }
 
+        // 检查是否有 iss 字段（OIDC issuer，作为 provider 标识）
+        if (empty($userInfo['iss'])) {
+            $this->loginError('用户信息中缺少 iss 字段');
+        }
+
         $sub = $userInfo['sub'];
+        $iss = $userInfo['iss']; // OIDC Issuer
         $db = Typecho_Db::get();
         $prefix = $db->getPrefix();
 
-        // 查找绑定关系
+        // 查找绑定关系（使用 iss + sub 组合）
         try {
             $binding = $db->fetchRow(
                 $db->select('uid')->from($prefix . 'oidc_bindings')
+                    ->where('iss = ?', $iss)
                     ->where('sub = ?', $sub)
             );
 
@@ -275,7 +282,8 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         <h2>绑定 OIDC 账户</h2>
         <div class="info">
             <p>您是第一次使用 OIDC 登录，需要绑定一个已有的 Typecho 账户。</p>
-            <p><strong>OIDC 标识：</strong>' . htmlspecialchars($userInfo['sub']) . '</p>
+            <p><strong>Issuer：</strong>' . htmlspecialchars($userInfo['iss']) . '</p>
+            <p><strong>Subject：</strong>' . htmlspecialchars($userInfo['sub']) . '</p>
         </div>
         <form method="post" action="' . Typecho_Common::url('/oidc/bind', $this->options->index) . '">
             <div class="form-group">
@@ -346,9 +354,10 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             // 验证通过，创建绑定
             $prefix = $db->getPrefix();
 
-            // 检查是否已经绑定
+            // 检查是否已经绑定（使用 iss + sub 组合）
             $existingBinding = $db->fetchRow(
                 $db->select()->from($prefix . 'oidc_bindings')
+                    ->where('iss = ?', $userInfo['iss'])
                     ->where('sub = ?', $userInfo['sub'])
             );
 
@@ -361,6 +370,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
                 $db->insert($prefix . 'oidc_bindings')
                     ->rows(array(
                         'uid' => $userData['uid'],
+                        'iss' => $userInfo['iss'],
                         'sub' => $userInfo['sub'],
                         'created_at' => time()
                     ))

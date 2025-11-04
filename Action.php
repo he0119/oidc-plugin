@@ -21,6 +21,57 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
     }
 
     /**
+     * 登录跳转
+     */
+    public function login()
+    {
+        $options = Typecho_Widget::widget('Widget_Options');
+        $pluginConfig = $options->plugin('OidcTypecho');
+
+        // 检查配置是否完整
+        if (empty($pluginConfig->discoveryUrl) && (empty($pluginConfig->oauthUrl) || empty($pluginConfig->clientId))) {
+            $this->loginError('OIDC 配置不完整，请联系管理员');
+        }
+
+        // 确保 session 已启动
+        $this->startSession();
+
+        // 生成 state 参数
+        $state = bin2hex(random_bytes(16));
+
+        // 将 state 存储到 Session 中，有效期 5 分钟
+        $_SESSION['oidc_state'] = array(
+            'value' => $state,
+            'expires_at' => time() + 300
+        );
+
+        // 构建授权 URL
+        $redirectUri = $options->index . '/oidc/callback';
+
+        // 如果配置了发现文档 URL，使用动态获取的授权端点
+        if (!empty($pluginConfig->discoveryUrl)) {
+            $discoveryData = $this->getDiscoveryData($pluginConfig->discoveryUrl);
+            if ($discoveryData && isset($discoveryData['authorization_endpoint'])) {
+                $authorizeUrl = $discoveryData['authorization_endpoint'];
+            } else {
+                $this->loginError('无法获取OIDC授权端点');
+            }
+        } else {
+            // 使用手动配置的 URL
+            $authorizeUrl = rtrim($pluginConfig->oauthUrl, '/') . '/oauth2/auth';
+        }
+
+        $authorizeUrl .= '?client_id=' . urlencode($pluginConfig->clientId);
+        $authorizeUrl .= '&response_type=code';
+        $authorizeUrl .= '&redirect_uri=' . urlencode($redirectUri);
+        $authorizeUrl .= '&scope=' . urlencode($pluginConfig->scope);
+        $authorizeUrl .= '&state=' . urlencode($state);
+
+        // 重定向到 OAuth2 授权页面
+        $this->response->redirect($authorizeUrl);
+    }
+
+    /**
      * 回调处理
      */
     public function callback()

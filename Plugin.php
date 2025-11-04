@@ -19,6 +19,7 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
     public static function activate()
     {
         // 注册路由 - Typecho 1.2.1 兼容方式
+        Helper::addRoute('oidc_login', '/oidc/login', 'OidcTypecho_Action', 'login');
         Helper::addRoute('oidc_callback', '/oidc/callback', 'OidcTypecho_Action', 'callback');
         // 添加登录链接
         //Typecho_Plugin::factory('Widget_Archive')->bottom = array('OidcTypecho_Plugin', 'renderLoginButton');
@@ -35,6 +36,7 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
     public static function deactivate()
     {
         // 移除路由
+        Helper::removeRoute('oidc_login');
         Helper::removeRoute('oidc_callback');
         return _t('插件已禁用');
     }
@@ -139,93 +141,12 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
             return;
         }
 
-        // 确保 session 已启动
-        if (session_status() === PHP_SESSION_NONE) {
-            session_start();
-        }
+        // 构建登录URL
+        $loginUrl = $options->index . '/oidc/login';
 
-        // 生成 state 参数
-        $state = bin2hex(random_bytes(16));
+        // 获取系统名称
+        $systemName = !empty($pluginConfig->oidcSystemName) ? $pluginConfig->oidcSystemName : '单点登录';
 
-        // 将 state 存储到 Session 中，有效期 5 分钟
-        $_SESSION['oidc_state'] = array(
-            'value' => $state,
-            'expires_at' => time() + 300
-        );
-
-        // 构建授权URL
-        $redirectUri = $options->index . '/oidc/callback';
-
-        // 如果配置了发现文档URL，使用动态获取的授权端点
-        if (!empty($pluginConfig->discoveryUrl)) {
-            $discoveryData = self::getDiscoveryData($pluginConfig->discoveryUrl);
-            if ($discoveryData && isset($discoveryData['authorization_endpoint'])) {
-                $authorizeUrl = $discoveryData['authorization_endpoint'];
-            } else {
-                return; // 无法获取授权端点
-            }
-        } else {
-            // 使用手动配置的URL
-            $authorizeUrl = rtrim($pluginConfig->oauthUrl, '/') . '/oauth2/auth';
-        }
-
-        $authorizeUrl .= '?client_id=' . urlencode($pluginConfig->clientId);
-        $authorizeUrl .= '&response_type=code';
-        $authorizeUrl .= '&redirect_uri=' . urlencode($redirectUri);
-        $authorizeUrl .= '&scope=' . $pluginConfig->scope;
-        $authorizeUrl .= '&state=' . urlencode($state);
-
-        echo '<a href="' . $authorizeUrl . '">单点登录</a>';
-    }
-
-    /**
-     * 获取OIDC发现文档数据
-     * 
-     * @param string $discoveryUrl 发现文档URL
-     * @return array|false 发现文档数据或false
-     */
-    private static function getDiscoveryData($discoveryUrl)
-    {
-        // 确保 session 已启动
-        if (session_status() === PHP_SESSION_NONE) {
-            session_start();
-        }
-
-        // 检查是否有缓存
-        $cacheKey = 'oidc_discovery_' . md5($discoveryUrl);
-
-        if (isset($_SESSION[$cacheKey])) {
-            $data = $_SESSION[$cacheKey];
-            if ($data && isset($data['expires_at']) && $data['expires_at'] > time()) {
-                return $data['data'];
-            }
-        }
-
-        // 获取发现文档
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $discoveryUrl);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
-
-        $response = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-
-        if ($httpCode != 200 || empty($response)) {
-            return false;
-        }
-
-        $discoveryData = json_decode($response, true);
-        if (json_last_error() !== JSON_ERROR_NONE) {
-            return false;
-        }
-
-        // 缓存数据到 Session（1小时）
-        $_SESSION[$cacheKey] = array(
-            'data' => $discoveryData,
-            'expires_at' => time() + 3600
-        );
-
-        return $discoveryData;
+        echo '<a href="' . $loginUrl . '">' . htmlspecialchars($systemName) . '</a>';
     }
 }

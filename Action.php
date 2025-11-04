@@ -1,10 +1,10 @@
 <?php
 /**
- * OidcTypechoPlugin插件
+ * OidcTypechoPlugin 插件
  * 
  * @package OidcTypecho
  * @author 萧瑟
- * @version 1.2.0
+ * @version 1.3.0
  */
 class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
 {
@@ -13,6 +13,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
     {
         // 必须实现此方法，但我们不需要在此处添加任何逻辑
     }
+
     /**
      * 执行接口
      */
@@ -54,7 +55,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             if ($discoveryData && isset($discoveryData['authorization_endpoint'])) {
                 $authorizeUrl = $discoveryData['authorization_endpoint'];
             } else {
-                $this->loginError('无法获取OIDC授权端点');
+                $this->loginError('无法获取 OIDC 授权端点');
             }
         } else {
             // 使用手动配置的 URL
@@ -79,7 +80,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         $options = Typecho_Widget::widget('Widget_Options');
         $pluginConfig = $options->plugin('OidcTypecho');
 
-        // 获取code和state
+        // 获取 code 和 state
         $code = $this->request->get('code');
         $state = $this->request->get('state');
 
@@ -96,7 +97,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             $this->loginError('State 验证失败，可能存在 CSRF 攻击');
         }
 
-        // 获取token
+        // 获取 token
         $token = $this->getAccessToken($code, $state);
 
         if (empty($token)) {
@@ -115,7 +116,6 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         //echo $code;
 
     }
-
 
     /**
      * 显示登录错误信息并退出
@@ -192,7 +192,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         $options = Typecho_Widget::widget('Widget_Options');
         $pluginConfig = $options->plugin('OidcTypecho');
 
-        // 确定token端点URL
+        // 确定 token 端点 URL
         if (!empty($pluginConfig->discoveryUrl)) {
             $discoveryData = $this->getDiscoveryData($pluginConfig->discoveryUrl);
             if ($discoveryData && isset($discoveryData['token_endpoint'])) {
@@ -265,7 +265,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         $options = Typecho_Widget::widget('Widget_Options');
         $pluginConfig = $options->plugin('OidcTypecho');
 
-        // 确定用户信息端点URL
+        // 确定用户信息端点 URL
         if (!empty($pluginConfig->discoveryUrl)) {
             $discoveryData = $this->getDiscoveryData($pluginConfig->discoveryUrl);
             if ($discoveryData && isset($discoveryData['userinfo_endpoint'])) {
@@ -308,10 +308,10 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
     }
 
     /**
-     * 获取OIDC发现文档数据
+     * 获取 OIDC 发现文档数据
      * 
-     * @param string $discoveryUrl 发现文档URL
-     * @return array|false 发现文档数据或false
+     * @param string $discoveryUrl 发现文档 URL
+     * @return array|false 发现文档数据或 false
      */
     private function getDiscoveryData($discoveryUrl)
     {
@@ -347,7 +347,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             return false;
         }
 
-        // 缓存数据到 Session（1小时）
+        // 缓存数据到 Session（1 小时）
         $_SESSION[$cacheKey] = array(
             'data' => $discoveryData,
             'expires_at' => time() + 3600
@@ -410,7 +410,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
     /**
      * 用户名映射处理
      * 
-     * @param string $oauthUsername OAuth2返回的用户名
+     * @param string $oauthUsername OAuth2 返回的用户名
      * @return string 映射后的用户名
      */
     private function mapUsername($oauthUsername)

@@ -1,11 +1,16 @@
 <?php
 /**
- * OidcTypechoPlugin插件
+ * OidcTypechoPlugin 插件
  * 
  * @package OidcTypecho
  * @author 萧瑟
- * @version 1.2.0
+ * @version 1.3.0
  * @link https://blog.yanqingshan.com
+ * 
+ * 历史版本
+ * version 1.3.0 at 2025-11-04
+ * 修复一些安全性问题
+ * 优化加载速度
  */
 class OidcTypecho_Plugin implements Typecho_Plugin_Interface
 {
@@ -23,7 +28,7 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
         Helper::addRoute('oidc_callback', '/oidc/callback', 'OidcTypecho_Action', 'callback');
         // 添加登录链接
         //Typecho_Plugin::factory('Widget_Archive')->bottom = array('OidcTypecho_Plugin', 'renderLoginButton');
-        return _t('插件已激活，请配置OAuth2参数');
+        return _t('插件已激活，请配置 OAuth2 参数');
 
     }
 
@@ -49,13 +54,13 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
      */
     public static function config(Typecho_Widget_Helper_Form $form)
     {
-        // 添加OIDC发现文档URL配置
+        // 添加 OIDC 发现文档 URL 配置
         $discoveryUrl = new Typecho_Widget_Helper_Form_Element_Text(
             'discoveryUrl',
             null,
             '',
-            _t('OIDC发现文档URL'),
-            _t('例如: https://your-oidc-provider/.well-known/openid_configuration<br/>配置此项后，其他URL将自动获取')
+            _t('OIDC 发现文档 URL'),
+            _t('例如: https://your-oidc-provider/.well-known/openid_configuration<br/>配置此项后，其他 URL 将自动获取')
         );
         $form->addInput($discoveryUrl);
 
@@ -64,18 +69,18 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
             'oidcSystemName',
             null,
             '',
-            _t('OIDC系统名称'),
+            _t('OIDC 系统名称'),
             _t('例如: IAM、CAS')
         );
-        $form->addInput($oidcSystemName->addRule('required', _t('请输入OIDC系统名称')));
+        $form->addInput($oidcSystemName->addRule('required', _t('请输入 OIDC 系统名称')));
 
-        // 修改OAuth2站点地址为可选
+        // 修改 OAuth2 站点地址为可选
         $oauthUrl = new Typecho_Widget_Helper_Form_Element_Text(
             'oauthUrl',
             null,
             '',
-            _t('OAuth2站点地址（可选）'),
-            _t('如果配置了发现文档URL，此项可选。例如: https://oauth.example.com')
+            _t('OAuth2 站点地址（可选）'),
+            _t('如果配置了发现文档 URL，此项可选。例如: https://oauth.example.com')
         );
         $form->addInput($oauthUrl);
 
@@ -84,25 +89,25 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
             null,
             '',
             _t('Client ID'),
-            _t('OAuth2客户端ID')
+            _t('OAuth2 客户端 ID')
         );
-        $form->addInput($clientId->addRule('required', _t('请输入Client ID')));
+        $form->addInput($clientId->addRule('required', _t('请输入 Client ID')));
 
         $clientSecret = new Typecho_Widget_Helper_Form_Element_Text(
             'clientSecret',
             null,
             '',
             _t('Client Secret'),
-            _t('OAuth2客户端密钥')
+            _t('OAuth2 客户端密钥')
         );
-        $form->addInput($clientSecret->addRule('required', _t('请输入Client Secret')));
+        $form->addInput($clientSecret->addRule('required', _t('请输入 Client Secret')));
 
         $scope = new Typecho_Widget_Helper_Form_Element_Text(
             'scope',
             null,
-            'openid email phone profile',
+            'openid email profile',
             _t('Scope'),
-            _t('OAuth2作用域')
+            _t('OAuth2 作用域')
         );
         $form->addInput($scope);
 
@@ -110,9 +115,9 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
         $usernameMapping = new Typecho_Widget_Helper_Form_Element_Textarea(
             'usernameMapping',
             null,
-            "admin=admin\nzhangsan=admin",
+            "",
             _t('用户名映射规则'),
-            _t('格式：OAuth2用户名=Typecho用户名，每行一个规则。例如：admin=zhangsan')
+            _t('格式：OAuth2 用户名=Typecho 用户名，每行一个规则。例如：admin=zhangsan')
         );
         $form->addInput($usernameMapping);
 
@@ -141,7 +146,7 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
             return;
         }
 
-        // 构建登录URL
+        // 构建登录 URL
         $loginUrl = $options->index . '/oidc/login';
 
         // 获取系统名称

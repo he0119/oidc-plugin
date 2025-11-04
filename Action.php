@@ -179,9 +179,8 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
      */
     private function loginError($message)
     {
-        echo '<h2>登录错误</h2>';
-        echo '<p>' . htmlspecialchars($message) . '</p>';
-        echo '<p><a href="' . Typecho_Common::url('/', $this->options->index) . '">返回首页</a></p>';
+        $errorMessage = $message;
+        include dirname(__FILE__) . '/error.php';
         exit;
     }
 

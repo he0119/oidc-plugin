@@ -147,9 +147,17 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
         // 生成 state 参数
         $state = bin2hex(random_bytes(16));
 
-        // 将 state 存储到 Session 中，有效期 5 分钟
+        // 生成 nonce 参数
+        $nonce = bin2hex(random_bytes(16));
+
+        // 将 state 和 nonce 存储到 Session 中，有效期 5 分钟
         $_SESSION['oidc_state'] = array(
             'value' => $state,
+            'expires_at' => time() + 300
+        );
+
+        $_SESSION['oidc_nonce'] = array(
+            'value' => $nonce,
             'expires_at' => time() + 300
         );
 
@@ -174,6 +182,7 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
         $authorizeUrl .= '&redirect_uri=' . urlencode($redirectUri);
         $authorizeUrl .= '&scope=' . $pluginConfig->scope;
         $authorizeUrl .= '&state=' . urlencode($state);
+        $authorizeUrl .= '&nonce=' . urlencode($nonce);
 
         echo '<a href="' . $authorizeUrl . '">单点登录</a>';
     }

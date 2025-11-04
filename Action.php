@@ -46,14 +46,21 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         }
 
         // 获取token
-        $token = $this->getAccessToken($code, $state);
+        $tokenData = $this->getAccessToken($code, $state);
 
-        if (empty($token)) {
+        if (empty($tokenData) || empty($tokenData['access_token'])) {
             $this->loginError('获取访问令牌失败');
         }
 
+        // 验证 nonce（如果返回了 ID Token）
+        if (!empty($tokenData['id_token'])) {
+            if (!$this->verifyNonce($tokenData['id_token'])) {
+                $this->loginError('Nonce 验证失败，可能存在重放攻击');
+            }
+        }
+
         // 获取用户信息
-        $userInfo = $this->getUserInfo($token);
+        $userInfo = $this->getUserInfo($tokenData['access_token']);
         if (empty($userInfo)) {
             $this->loginError('获取用户信息失败');
         }
@@ -132,7 +139,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
      * 获取访问令牌
      * 
      * @param string $code 授权码
-     * @return string|false 访问令牌或false
+     * @return array|false 令牌数据数组（包含 access_token 和 id_token）或false
      */
     private function getAccessToken($code, $state)
     {
@@ -198,7 +205,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             return false;
         }
 
-        return $responseData['access_token'];
+        return $responseData;
     }
 
     /**
@@ -350,6 +357,57 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
 
         // 验证后删除 state（一次性使用）
         unset($_SESSION['oidc_state']);
+
+        return $isValid;
+    }
+
+    /**
+     * 验证 Nonce 参数
+     * 
+     * @param string $idToken ID Token (JWT格式)
+     * @return bool 验证是否通过
+     */
+    private function verifyNonce($idToken)
+    {
+        // 确保 session 已启动
+        $this->startSession();
+
+        // 从 Session 中获取存储的 nonce
+        if (empty($_SESSION['oidc_nonce'])) {
+            return false;
+        }
+
+        $storedNonceData = $_SESSION['oidc_nonce'];
+        if (!is_array($storedNonceData) || empty($storedNonceData['value'])) {
+            return false;
+        }
+
+        // 检查是否过期
+        if (time() > $storedNonceData['expires_at']) {
+            unset($_SESSION['oidc_nonce']);
+            return false;
+        }
+
+        // 解析 ID Token（JWT格式）
+        $parts = explode('.', $idToken);
+        if (count($parts) !== 3) {
+            unset($_SESSION['oidc_nonce']);
+            return false;
+        }
+
+        // 解码 payload（第二部分）
+        $payload = json_decode(base64_decode(strtr($parts[1], '-_', '+/')), true);
+
+        if (json_last_error() !== JSON_ERROR_NONE || empty($payload['nonce'])) {
+            unset($_SESSION['oidc_nonce']);
+            return false;
+        }
+
+        // 比较 nonce 值（使用时间安全的比较方法）
+        $isValid = hash_equals($storedNonceData['value'], $payload['nonce']);
+
+        // 验证后删除 nonce（一次性使用）
+        unset($_SESSION['oidc_nonce']);
 
         return $isValid;
     }

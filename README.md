@@ -2,7 +2,7 @@
 
 OpenID Connect 的认证插件，允许用户通过 OIDC 提供商登录系统。
 
-## 使用
+## 安装
 
 ```bash
 cd typecho/usr/plugins

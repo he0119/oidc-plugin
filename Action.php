@@ -137,47 +137,252 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
      */
     private function processUserLogin($userInfo)
     {
-        // 这里需要根据实际返回的用户信息结构来调整
-        // 假设用户信息中包含唯一标识字段 username
-        // https://github.com/tailscale/tsidp/blob/c6deaa84701d34a05d4532342af9305c2890cceb/server/userinfo.go#L23
-        // FIXME: 应该使用 preferred_username，但是 tsidp 目前没有返回这个字段而是返回的 username
-        if (empty($userInfo['username'])) {
-            $this->loginError('用户信息不完整');
+        // 检查是否有 sub 字段
+        if (empty($userInfo['sub'])) {
+            $this->loginError('用户信息中缺少 sub 字段');
         }
 
-        $username = $userInfo['username'];
+        $sub = $userInfo['sub'];
+        $db = Typecho_Db::get();
+        $prefix = $db->getPrefix();
 
-        // 使用数组映射处理用户名
-        $username = $this->mapUsername($username);
-
+        // 查找绑定关系
         try {
-            // 尝试获取用户
-            $user = Typecho_Widget::widget('Widget_User');
-            $db = Typecho_Db::get();
-            $query = $db->select()->from('typecho_users')
-                ->where('name = ?', $username);
+            $binding = $db->fetchRow(
+                $db->select('uid')->from($prefix . 'oidc_bindings')
+                    ->where('sub = ?', $sub)
+            );
 
-            $result = $db->fetchRow($query);
+            if ($binding) {
+                // 找到绑定，直接登录
+                $user = Typecho_Widget::widget('Widget_User');
+                $user->simpleLogin($binding['uid'], false);
 
-            if ($result) {
-                // 用户存在，通过用户 ID 直接登录（无需密码）
-                $user->simpleLogin($result['uid'], false);
                 if ($user->hasLogin()) {
-                    // 登录成功，跳转到首页
+                    // 登录成功，跳转到后台
                     $adminUrl = Typecho_Common::url('admin/', $this->options->index);
                     $this->response->redirect($adminUrl);
                 } else {
                     $this->loginError('登录失败，请重试');
                 }
-
             } else {
-                // 用户不存在
-                $this->loginError('登录失败，请联系管理员');
+                // 未找到绑定关系，需要先绑定
+                $this->showBindingPage($userInfo);
             }
         } catch (Exception $e) {
-            // 记录详细错误到日志
-            error_log('OIDC 登录错误: ' . $e->getMessage());
+            error_log('OIDC Sub 绑定登录错误: ' . $e->getMessage());
             $this->loginError('登录过程中发生错误，请稍后重试');
+        }
+    }
+
+    /**
+     * 显示绑定页面
+     * 
+     * @param array $userInfo 用户信息
+     */
+    private function showBindingPage($userInfo)
+    {
+        // 将用户信息临时存储到 Session
+        $this->startSession();
+        $_SESSION['oidc_pending_bind'] = array(
+            'userInfo' => $userInfo,
+            'expires_at' => time() + 600 // 10 分钟有效期
+        );
+
+        // 显示绑定页面
+        echo '<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>绑定账户</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: #f5f5f5;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+        .container {
+            background: white;
+            padding: 40px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            max-width: 400px;
+            width: 100%;
+        }
+        h2 {
+            margin: 0 0 20px;
+            color: #333;
+        }
+        .info {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 4px;
+            margin-bottom: 20px;
+            color: #666;
+        }
+        .form-group {
+            margin-bottom: 20px;
+        }
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #333;
+            font-weight: 500;
+        }
+        input[type="text"],
+        input[type="password"] {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+            box-sizing: border-box;
+        }
+        input[type="text"]:focus,
+        input[type="password"]:focus {
+            outline: none;
+            border-color: #4CAF50;
+        }
+        button {
+            width: 100%;
+            padding: 12px;
+            background: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        button:hover {
+            background: #45a049;
+        }
+        .error {
+            color: #d32f2f;
+            margin-top: 10px;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>绑定 OIDC 账户</h2>
+        <div class="info">
+            <p>您是第一次使用 OIDC 登录，需要绑定一个已有的 Typecho 账户。</p>
+            <p><strong>OIDC 标识：</strong>' . htmlspecialchars($userInfo['sub']) . '</p>
+        </div>
+        <form method="post" action="' . Typecho_Common::url('/oidc/bind', $this->options->index) . '">
+            <div class="form-group">
+                <label for="username">Typecho 用户名</label>
+                <input type="text" id="username" name="username" required>
+            </div>
+            <div class="form-group">
+                <label for="password">Typecho 密码</label>
+                <input type="password" id="password" name="password" required>
+            </div>
+            <button type="submit">绑定账户</button>
+        </form>
+    </div>
+</body>
+</html>';
+        exit;
+    }
+
+    /**
+     * 处理账户绑定
+     */
+    public function bind()
+    {
+        // 检查 Session 中是否有待绑定的用户信息
+        $this->startSession();
+
+        if (empty($_SESSION['oidc_pending_bind'])) {
+            $this->loginError('绑定会话已过期，请重新登录');
+        }
+
+        $pendingData = $_SESSION['oidc_pending_bind'];
+
+        // 检查是否过期
+        if (time() > $pendingData['expires_at']) {
+            unset($_SESSION['oidc_pending_bind']);
+            $this->loginError('绑定会话已过期，请重新登录');
+        }
+
+        $userInfo = $pendingData['userInfo'];
+        $username = $this->request->get('username');
+        $password = $this->request->get('password');
+
+        if (empty($username) || empty($password)) {
+            $this->loginError('用户名和密码不能为空');
+        }
+
+        // 验证用户名和密码
+        try {
+            $user = Typecho_Widget::widget('Widget_User');
+            $db = Typecho_Db::get();
+
+            // 查找用户
+            $userData = $db->fetchRow(
+                $db->select()->from('typecho_users')
+                    ->where('name = ?', $username)
+            );
+
+            if (!$userData) {
+                $this->loginError('用户名或密码错误');
+            }
+
+            // 验证密码
+            $hashValidate = Typecho_Common::hashValidate($password, $userData['password']);
+            if (!$hashValidate) {
+                $this->loginError('用户名或密码错误');
+            }
+
+            // 验证通过，创建绑定
+            $prefix = $db->getPrefix();
+
+            // 检查是否已经绑定
+            $existingBinding = $db->fetchRow(
+                $db->select()->from($prefix . 'oidc_bindings')
+                    ->where('sub = ?', $userInfo['sub'])
+            );
+
+            if ($existingBinding) {
+                $this->loginError('该 OIDC 账户已被绑定');
+            }
+
+            // 创建绑定
+            $db->query(
+                $db->insert($prefix . 'oidc_bindings')
+                    ->rows(array(
+                        'uid' => $userData['uid'],
+                        'sub' => $userInfo['sub'],
+                        'created_at' => time()
+                    ))
+            );
+
+            // 清除待绑定数据
+            unset($_SESSION['oidc_pending_bind']);
+
+            // 登录用户
+            $user->simpleLogin($userData['uid'], false);
+
+            if ($user->hasLogin()) {
+                // 登录成功，跳转到后台
+                $adminUrl = Typecho_Common::url('admin/', $this->options->index);
+                $this->response->redirect($adminUrl);
+            } else {
+                $this->loginError('登录失败，请重试');
+            }
+
+        } catch (Exception $e) {
+            error_log('OIDC 绑定错误: ' . $e->getMessage());
+            $this->loginError('绑定过程中发生错误: ' . $e->getMessage());
         }
     }
 
@@ -405,53 +610,6 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         unset($_SESSION['oidc_state']);
 
         return $isValid;
-    }
-
-    /**
-     * 用户名映射处理
-     * 
-     * @param string $oauthUsername OAuth2 返回的用户名
-     * @return string 映射后的用户名
-     */
-    private function mapUsername($oauthUsername)
-    {
-        $options = Typecho_Widget::widget('Widget_Options');
-        $pluginConfig = $options->plugin('OidcTypecho');
-
-        // 获取用户名映射配置
-        $mappingConfig = !empty($pluginConfig->usernameMapping) ? $pluginConfig->usernameMapping : '';
-
-        if (empty($mappingConfig)) {
-            // 如果没有配置映射规则，返回原用户名
-            return $oauthUsername;
-        }
-
-        // 将配置字符串转换为数组
-        $mappingLines = explode("\n", $mappingConfig);
-        $usernameMapping = array();
-
-        foreach ($mappingLines as $line) {
-            $line = trim($line);
-            if (empty($line) || strpos($line, '=') === false) {
-                continue; // 跳过空行或格式不正确的行
-            }
-
-            list($oauthName, $typechoName) = explode('=', $line, 2);
-            $oauthName = trim($oauthName);
-            $typechoName = trim($typechoName);
-
-            if (!empty($oauthName) && !empty($typechoName)) {
-                $usernameMapping[$oauthName] = $typechoName;
-            }
-        }
-
-        // 检查是否有匹配的映射规则
-        if (isset($usernameMapping[$oauthUsername])) {
-            return $usernameMapping[$oauthUsername];
-        }
-
-        // 如果没有匹配的规则，返回原用户名
-        return $oauthUsername;
     }
 
 }

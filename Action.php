@@ -124,6 +124,55 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
     }
 
     /**
+     * 解绑 OIDC 账户
+     */
+    public function unbind()
+    {
+        // 检查用户是否登录
+        $user = Typecho_Widget::widget('Widget_User');
+        if (!$user->hasLogin()) {
+            $this->response->redirect(Typecho_Common::url('admin/login.php', $this->options->index));
+            exit;
+        }
+
+        // CSRF 保护
+        Typecho_Widget::widget('Widget_Security')->protect();
+
+        $bindingId = $this->request->get('binding_id');
+        if (empty($bindingId)) {
+            $bindingId = $this->request->post('binding_id');
+        }
+        $bindingId = intval($bindingId);
+
+        if ($bindingId <= 0) {
+            Typecho_Widget::widget('Widget_Notice')->set(_t('无效的绑定ID'), 'error');
+            $this->response->redirect(Typecho_Common::url('admin/extending.php?panel=OidcTypecho%2FPanel.php', $this->options->index));
+            exit;
+        }
+
+        try {
+            $db = Typecho_Db::get();
+            $prefix = $db->getPrefix();
+
+            // 确保只能解绑自己的账户
+            $db->query(
+                $db->delete($prefix . 'oidc_bindings')
+                    ->where('id = ?', $bindingId)
+                    ->where('uid = ?', $user->uid)
+            );
+
+            Typecho_Widget::widget('Widget_Notice')->set(_t('解绑成功'), 'success');
+        } catch (Exception $e) {
+            error_log('OIDC 解绑错误: ' . $e->getMessage());
+            Typecho_Widget::widget('Widget_Notice')->set(_t('解绑失败: ') . $e->getMessage(), 'error');
+        }
+
+        // 重定向回管理面板
+        $this->response->redirect(Typecho_Common::url('admin/extending.php?panel=OidcTypecho%2FPanel.php', $this->options->index));
+        exit;
+    }
+
+    /**
      * 显示登录错误信息并退出
      * 
      * @param string $message 错误信息
@@ -262,9 +311,12 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
                 $user->simpleLogin($uid, false);
             }
 
-            // 绑定成功，跳转到后台
-            $adminUrl = Typecho_Common::url('admin/', $this->options->index);
-            $this->response->redirect($adminUrl);
+            // 添加成功提示
+            Typecho_Widget::widget('Widget_Notice')->set(_t('OIDC 账户绑定成功'), 'success');
+
+            // 绑定成功，跳转到 OIDC 绑定管理面板
+            $panelUrl = Typecho_Common::url('admin/extending.php?panel=OidcTypecho%2FPanel.php', $this->options->index);
+            $this->response->redirect($panelUrl);
 
         } catch (Exception $e) {
             error_log('OIDC 绑定错误: ' . $e->getMessage());

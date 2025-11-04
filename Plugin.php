@@ -26,6 +26,7 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
         // 注册路由 - Typecho 1.2.1 兼容方式
         Helper::addRoute('oidc_login', '/oidc/login', 'OidcTypecho_Action', 'login');
         Helper::addRoute('oidc_callback', '/oidc/callback', 'OidcTypecho_Action', 'callback');
+        Helper::addRoute('oidc_unbind', '/oidc/unbind', 'OidcTypecho_Action', 'unbind');
 
         // 创建 OIDC 绑定表
         self::createBindingTable();
@@ -111,6 +112,7 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
         // 移除路由
         Helper::removeRoute('oidc_login');
         Helper::removeRoute('oidc_callback');
+        Helper::removeRoute('oidc_unbind');
 
         // 移除管理面板
         Helper::removePanel(1, 'OidcTypecho/Panel.php');
@@ -253,6 +255,9 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
                         'created_at' => time()
                     ))
             );
+
+            // 添加成功提示
+            Typecho_Widget::widget('Widget_Notice')->set(_t('OIDC 账户绑定成功'), 'success');
 
             // 清除待绑定数据
             unset($_SESSION['oidc_pending_bind']);

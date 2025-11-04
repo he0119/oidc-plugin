@@ -28,32 +28,6 @@ $pluginConfig = $options->plugin('OidcTypecho');
 $db = Typecho_Db::get();
 $prefix = $db->getPrefix();
 
-// 处理解绑操作
-if (isset($_POST['action']) && $_POST['action'] === 'unbind') {
-    Typecho_Widget::widget('Widget_Security')->protect();
-
-    $bindingId = isset($_POST['binding_id']) ? intval($_POST['binding_id']) : 0;
-
-    if ($bindingId > 0) {
-        try {
-            // 确保只能解绑自己的账户
-            $db->query(
-                $db->delete($prefix . 'oidc_bindings')
-                    ->where('id = ?', $bindingId)
-                    ->where('uid = ?', $user->uid)
-            );
-
-            Typecho_Widget::widget('Widget_Notice')->set(_t('解绑成功'), 'success');
-        } catch (Exception $e) {
-            Typecho_Widget::widget('Widget_Notice')->set(_t('解绑失败: ') . $e->getMessage(), 'error');
-        }
-    }
-
-    // 重定向回当前页面
-    Typecho_Response::getInstance()->redirect(Typecho_Common::url('extending.php?panel=OidcTypecho%2FPanel.php', $options->index));
-    exit;
-}
-
 // 获取当前用户的所有绑定
 $bindings = $db->fetchAll(
     $db->select()->from($prefix . 'oidc_bindings')
@@ -136,8 +110,12 @@ $systemName = !empty($pluginConfig->oidcSystemName) ? $pluginConfig->oidcSystemN
                                                     <?php echo date('Y-m-d H:i:s', $binding['created_at']); ?>
                                                 </td>
                                                 <td>
-                                                    <form method="post" style="display: inline;">
-                                                        <input type="hidden" name="action" value="unbind" />
+                                                    <form method="post"
+                                                        action="<?php echo Typecho_Common::url('/oidc/unbind', $options->index); ?>"
+                                                        style="display: inline;">
+                                                        <?php Typecho_Widget::widget('Widget_Security')->to($security); ?>
+                                                        <input type="hidden" name="_"
+                                                            value="<?php echo $security->getToken(Typecho_Common::url('admin/extending.php?panel=OidcTypecho%2FPanel.php', $options->index)); ?>" />
                                                         <input type="hidden" name="binding_id"
                                                             value="<?php echo $binding['id']; ?>" />
                                                         <button type="submit" class="btn btn-xs warn"
@@ -148,14 +126,6 @@ $systemName = !empty($pluginConfig->oidcSystemName) ? $pluginConfig->oidcSystemN
                                                 </td>
                                             </tr>
                                         <?php endforeach; ?>
-                                        <tr>
-                                            <td colspan="4" style="text-align: center; padding: 20px; background: #f9f9f9;">
-                                                <a href="<?php echo Typecho_Common::url('/oidc/login', $options->index); ?>"
-                                                    class="btn">
-                                                    <?php _e('绑定新的 %s 账户', $systemName); ?>
-                                                </a>
-                                            </td>
-                                        </tr>
                                     <?php endif; ?>
                                 </tbody>
                             </table>
@@ -166,7 +136,7 @@ $systemName = !empty($pluginConfig->oidcSystemName) ? $pluginConfig->oidcSystemN
                             <h4 style="margin-top: 0;"><?php _e('说明'); ?></h4>
                             <ul style="margin: 0; padding-left: 20px;">
                                 <li><?php _e('绑定 %s 账户后，可以使用该账户快速登录', $systemName); ?></li>
-                                <li><?php _e('一个 Typecho 账户可以绑定多个 %s 账户', $systemName); ?></li>
+                                <li><?php _e('一个 Typecho 账户只能绑定一个 %s 账户', $systemName); ?></li>
                                 <li><?php _e('解绑后，将无法使用该 %s 账户登录，但不影响其他登录方式', $systemName); ?></li>
                             </ul>
                         </div>

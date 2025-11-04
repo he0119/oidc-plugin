@@ -8,7 +8,11 @@
  */
 class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
 {
-    // 实现Widget_ActionInterface接口的action方法
+    // ==================== 公共接口方法 ====================
+
+    /**
+     * 实现 Widget_ActionInterface 接口的 action 方法
+     */
     public function action()
     {
         // 必须实现此方法，但我们不需要在此处添加任何逻辑
@@ -20,6 +24,8 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
     public function execute()
     {
     }
+
+    // ==================== 公共操作方法 ====================
 
     /**
      * 登录跳转
@@ -172,17 +178,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         exit;
     }
 
-    /**
-     * 显示登录错误信息并退出
-     * 
-     * @param string $message 错误信息
-     */
-    private function loginError($message)
-    {
-        $errorMessage = $message;
-        include dirname(__FILE__) . '/error.php';
-        exit;
-    }
+    // ==================== 私有核心业务方法 ====================
 
     /**
      * 处理用户登录
@@ -308,6 +304,8 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             $this->loginError('绑定过程中发生错误: ' . $e->getMessage());
         }
     }
+
+    // ==================== 私有 OIDC 协议方法 ====================
 
     /**
      * 获取访问令牌和 ID Token
@@ -458,46 +456,6 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
     }
 
     /**
-     * 验证 Nonce 参数
-     * 
-     * @param string|null $nonce 接收到的 nonce 值
-     * @return bool 验证是否通过
-     */
-    private function verifyNonce($nonce)
-    {
-        // 确保 session 已启动
-        $this->startSession();
-
-        if (empty($nonce)) {
-            return false;
-        }
-
-        // 从 Session 中获取存储的 nonce
-        if (empty($_SESSION['oidc_nonce'])) {
-            return false;
-        }
-
-        $storedNonceData = $_SESSION['oidc_nonce'];
-        if (!is_array($storedNonceData) || empty($storedNonceData['value'])) {
-            return false;
-        }
-
-        // 检查是否过期
-        if (time() > $storedNonceData['expires_at']) {
-            unset($_SESSION['oidc_nonce']);
-            return false;
-        }
-
-        // 比较 nonce 值（使用时间安全的比较方法）
-        $isValid = hash_equals($storedNonceData['value'], $nonce);
-
-        // 验证后删除 nonce（一次性使用）
-        unset($_SESSION['oidc_nonce']);
-
-        return $isValid;
-    }
-
-    /**
      * 获取 OIDC 发现文档数据
      * 
      * @param string $discoveryUrl 发现文档 URL
@@ -546,16 +504,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         return $discoveryData;
     }
 
-
-    /**
-     * 启动 Session
-     */
-    private function startSession()
-    {
-        if (session_status() === PHP_SESSION_NONE) {
-            session_start();
-        }
-    }
+    // ==================== 私有验证和工具方法 ====================
 
     /**
      * 验证 State 参数
@@ -595,6 +544,68 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         unset($_SESSION['oidc_state']);
 
         return $isValid;
+    }
+
+    /**
+     * 验证 Nonce 参数
+     * 
+     * @param string|null $nonce 接收到的 nonce 值
+     * @return bool 验证是否通过
+     */
+    private function verifyNonce($nonce)
+    {
+        // 确保 session 已启动
+        $this->startSession();
+
+        if (empty($nonce)) {
+            return false;
+        }
+
+        // 从 Session 中获取存储的 nonce
+        if (empty($_SESSION['oidc_nonce'])) {
+            return false;
+        }
+
+        $storedNonceData = $_SESSION['oidc_nonce'];
+        if (!is_array($storedNonceData) || empty($storedNonceData['value'])) {
+            return false;
+        }
+
+        // 检查是否过期
+        if (time() > $storedNonceData['expires_at']) {
+            unset($_SESSION['oidc_nonce']);
+            return false;
+        }
+
+        // 比较 nonce 值（使用时间安全的比较方法）
+        $isValid = hash_equals($storedNonceData['value'], $nonce);
+
+        // 验证后删除 nonce（一次性使用）
+        unset($_SESSION['oidc_nonce']);
+
+        return $isValid;
+    }
+
+    /**
+     * 启动 Session
+     */
+    private function startSession()
+    {
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+    }
+
+    /**
+     * 显示登录错误信息并退出
+     * 
+     * @param string $message 错误信息
+     */
+    private function loginError($message)
+    {
+        $errorMessage = $message;
+        include dirname(__FILE__) . '/error.php';
+        exit;
     }
 
 }

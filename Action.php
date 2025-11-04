@@ -138,7 +138,9 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
     private function processUserLogin($userInfo)
     {
         // 这里需要根据实际返回的用户信息结构来调整
-        // 假设用户信息中包含唯一标识字段username
+        // 假设用户信息中包含唯一标识字段 username
+        // https://github.com/tailscale/tsidp/blob/c6deaa84701d34a05d4532342af9305c2890cceb/server/userinfo.go#L23
+        // FIXME: 应该使用 preferred_username，但是 tsidp 目前没有返回这个字段而是返回的 username
         if (empty($userInfo['username'])) {
             $this->loginError('用户信息不完整');
         }

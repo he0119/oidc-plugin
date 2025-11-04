@@ -32,9 +32,6 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
      */
     public function login()
     {
-        // 安全检查：建议在 HTTPS 下使用
-        $this->checkHttps();
-
         $options = Typecho_Widget::widget('Widget_Options');
         $pluginConfig = $options->plugin('OidcTypecho');
 
@@ -106,14 +103,14 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         }
 
         // 获取 token
-        $tokenData = $this->getAccessToken($code, $state);
+        $tokenData = $this->getAccessToken($code, $state, $options, $pluginConfig);
 
         if (empty($tokenData) || empty($tokenData['access_token'])) {
             $this->loginError('获取 Access Token 失败');
         }
 
         // 使用 Access Token 获取用户信息
-        $userInfo = $this->getUserInfoFromEndpoint($tokenData['access_token']);
+        $userInfo = $this->getUserInfo($tokenData['access_token'], $pluginConfig);
         if (empty($userInfo)) {
             $this->loginError('获取用户信息失败');
         }
@@ -127,7 +124,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         }
 
         // 处理用户登录
-        $this->processUserLogin($userInfo);
+        $this->processUserLogin($userInfo, $options);
     }
 
     /**
@@ -135,10 +132,12 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
      */
     public function unbind()
     {
+        $options = Typecho_Widget::widget('Widget_Options');
+
         // 检查用户是否登录
         $user = Typecho_Widget::widget('Widget_User');
         if (!$user->hasLogin()) {
-            $this->response->redirect(Typecho_Common::url('admin/login.php', $this->options->index));
+            $this->response->redirect(Typecho_Common::url('admin/login.php', $options->index));
             exit;
         }
 
@@ -153,7 +152,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
 
         if ($bindingId <= 0) {
             Typecho_Widget::widget('Widget_Notice')->set(_t('无效的绑定ID'), 'error');
-            $this->response->redirect(Typecho_Common::url('admin/extending.php?panel=OidcTypecho%2FPanel.php', $this->options->index));
+            $this->response->redirect(Typecho_Common::url('admin/extending.php?panel=OidcTypecho%2FPanel.php', $options->index));
             exit;
         }
 
@@ -175,7 +174,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         }
 
         // 重定向回管理面板
-        $this->response->redirect(Typecho_Common::url('admin/extending.php?panel=OidcTypecho%2FPanel.php', $this->options->index));
+        $this->response->redirect(Typecho_Common::url('admin/extending.php?panel=OidcTypecho%2FPanel.php', $options->index));
         exit;
     }
 
@@ -185,8 +184,9 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
      * 处理用户登录
      * 
      * @param array $userInfo 用户信息
+     * @param Typecho_Widget $options Widget_Options 实例
      */
-    private function processUserLogin($userInfo)
+    private function processUserLogin($userInfo, $options)
     {
         // 检查是否有 sub 字段
         if (empty($userInfo['sub'])) {
@@ -221,14 +221,14 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
 
                 if ($user->hasLogin()) {
                     // 登录成功，跳转到后台
-                    $adminUrl = Typecho_Common::url('admin/', $this->options->index);
+                    $adminUrl = Typecho_Common::url('admin/', $options->index);
                     $this->response->redirect($adminUrl);
                 } else {
                     $this->loginError('登录失败，请重试');
                 }
             } else {
                 // 未找到绑定关系，需要先绑定
-                $this->handleBinding($userInfo);
+                $this->handleBinding($userInfo, $options);
             }
         } catch (Exception $e) {
             error_log('OIDC 登录错误: ' . $e->getMessage());
@@ -240,15 +240,16 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
      * 处理绑定流程
      * 
      * @param array $userInfo 用户信息
+     * @param Typecho_Widget $options Widget_Options 实例
      */
-    private function handleBinding($userInfo)
+    private function handleBinding($userInfo, $options)
     {
         // 检查用户是否已经登录
         $user = Typecho_Widget::widget('Widget_User');
 
         if ($user->hasLogin()) {
             // 用户已登录，直接执行绑定
-            $this->performBinding($userInfo, $user->uid);
+            $this->performBinding($userInfo, $user->uid, $options);
             return;
         }
 
@@ -261,8 +262,9 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
      * 
      * @param array $userInfo OIDC 用户信息
      * @param int $uid Typecho 用户 ID
+     * @param Typecho_Widget $options Widget_Options 实例
      */
-    private function performBinding($userInfo, $uid)
+    private function performBinding($userInfo, $uid, $options)
     {
         try {
             $db = Typecho_Db::get();
@@ -300,7 +302,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             Typecho_Widget::widget('Widget_Notice')->set(_t('OIDC 账户绑定成功'), 'success');
 
             // 绑定成功，跳转到 OIDC 绑定管理面板
-            $panelUrl = Typecho_Common::url('admin/extending.php?panel=OidcTypecho%2FPanel.php', $this->options->index);
+            $panelUrl = Typecho_Common::url('admin/extending.php?panel=OidcTypecho%2FPanel.php', $options->index);
             $this->response->redirect($panelUrl);
 
         } catch (Exception $e) {
@@ -316,13 +318,12 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
      * 
      * @param string $code 授权码
      * @param string $state state 参数
+     * @param Typecho_Widget $options Widget_Options 实例
+     * @param object $pluginConfig 插件配置
      * @return array|false 包含 access_token 和 id_token 的数组或 false
      */
-    private function getAccessToken($code, $state)
+    private function getAccessToken($code, $state, $options, $pluginConfig)
     {
-        $options = Typecho_Widget::widget('Widget_Options');
-        $pluginConfig = $options->plugin('OidcTypecho');
-
         // 确定 token 端点 URL
         if (!empty($pluginConfig->discoveryUrl)) {
             $discoveryData = $this->getDiscoveryData($pluginConfig->discoveryUrl);
@@ -393,13 +394,11 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
      * 从 UserInfo 端点获取用户信息
      * 
      * @param string $accessToken Access Token
+     * @param object $pluginConfig 插件配置
      * @return array|false 用户信息数组或 false
      */
-    private function getUserInfoFromEndpoint($accessToken)
+    private function getUserInfo($accessToken, $pluginConfig)
     {
-        $options = Typecho_Widget::widget('Widget_Options');
-        $pluginConfig = $options->plugin('OidcTypecho');
-
         // 获取 UserInfo 端点
         $discoveryData = $this->getDiscoveryData($pluginConfig->discoveryUrl);
         if (empty($discoveryData['userinfo_endpoint'])) {
@@ -584,20 +583,4 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         include dirname(__FILE__) . '/error.php';
         exit;
     }
-
-    /**
-     * 检查是否使用 HTTPS（生产环境建议）
-     */
-    private function checkHttps()
-    {
-        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || (!empty($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https')
-            || (!empty($_SERVER['HTTP_X_FORWARDED_SSL']) && $_SERVER['HTTP_X_FORWARDED_SSL'] === 'on');
-
-        if (!$isHttps) {
-            // 只记录警告，不阻止访问（因为开发环境可能使用 HTTP）
-            error_log('OIDC 警告: 建议在 HTTPS 环境下使用 OIDC 登录');
-        }
-    }
-
 }

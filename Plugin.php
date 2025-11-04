@@ -142,7 +142,7 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
         $oidcSystemName = new Typecho_Widget_Helper_Form_Element_Text(
             'oidcSystemName',
             null,
-            '',
+            '单点登录',
             _t('OIDC 系统名称'),
             _t('例如: IAM、CAS')
         );

@@ -31,9 +31,6 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
         // 创建 OIDC 绑定表
         self::createBindingTable();
 
-        // 添加用户登录成功后的钩子，用于检查是否有待绑定的 OIDC 账户
-        Typecho_Plugin::factory('Widget_User')->loginSucceed = array('OidcTypecho_Plugin', 'onLoginSucceed');
-
         // 添加管理面板
         Helper::addPanel(1, 'OidcTypecho/Panel.php', _t('OIDC 绑定'), _t('管理 OIDC 账户绑定'), 'subscriber');
 
@@ -198,73 +195,6 @@ class OidcTypecho_Plugin implements Typecho_Plugin_Interface
      */
     public static function personalConfig(Typecho_Widget_Helper_Form $form)
     {
-    }
-
-    /**
-     * 用户登录成功后的回调
-     * 
-     * @param Widget_User $user 用户对象
-     */
-    public static function onLoginSucceed($user)
-    {
-        // 启动 session
-        if (session_status() === PHP_SESSION_NONE) {
-            session_start();
-        }
-
-        // 检查是否有待绑定的 OIDC 账户
-        if (empty($_SESSION['oidc_pending_bind'])) {
-            return;
-        }
-
-        $pendingData = $_SESSION['oidc_pending_bind'];
-
-        // 检查是否过期
-        if (time() > $pendingData['expires_at']) {
-            unset($_SESSION['oidc_pending_bind']);
-            return;
-        }
-
-        $userInfo = $pendingData['userInfo'];
-
-        // 执行绑定
-        try {
-            $db = Typecho_Db::get();
-            $prefix = $db->getPrefix();
-
-            // 检查是否已经绑定（使用 iss + sub 组合）
-            $existingBinding = $db->fetchRow(
-                $db->select()->from($prefix . 'oidc_bindings')
-                    ->where('iss = ?', $userInfo['iss'])
-                    ->where('sub = ?', $userInfo['sub'])
-            );
-
-            if ($existingBinding) {
-                // 已被绑定，清除待绑定数据
-                unset($_SESSION['oidc_pending_bind']);
-                return;
-            }
-
-            // 创建绑定
-            $db->query(
-                $db->insert($prefix . 'oidc_bindings')
-                    ->rows(array(
-                        'uid' => $user->uid,
-                        'iss' => $userInfo['iss'],
-                        'sub' => $userInfo['sub'],
-                        'created_at' => time()
-                    ))
-            );
-
-            // 添加成功提示
-            Typecho_Widget::widget('Widget_Notice')->set(_t('OIDC 账户绑定成功'), 'success');
-
-            // 清除待绑定数据
-            unset($_SESSION['oidc_pending_bind']);
-
-        } catch (Exception $e) {
-            error_log('OIDC 自动绑定错误: ' . $e->getMessage());
-        }
     }
 
     /**

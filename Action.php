@@ -253,16 +253,8 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             return;
         }
 
-        // 用户未登录，将用户信息临时存储到 Session，然后跳转到登录页面
-        $this->startSession();
-        $_SESSION['oidc_pending_bind'] = array(
-            'userInfo' => $userInfo,
-            'expires_at' => time() + 600 // 10 分钟有效期
-        );
-
-        // 跳转到登录页面，登录成功后会自动回到绑定流程
-        $loginUrl = Typecho_Common::url('admin/login.php', $this->options->index);
-        $this->response->redirect($loginUrl);
+        // 用户未登录，提示需要先登录
+        $this->loginError('请先登录 Typecho 账户，然后在 OIDC 账户绑定管理页面进行绑定');
     }
 
     /**
@@ -298,12 +290,6 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
                         'created_at' => time()
                     ))
             );
-
-            // 清除待绑定数据（如果存在）
-            $this->startSession();
-            if (isset($_SESSION['oidc_pending_bind'])) {
-                unset($_SESSION['oidc_pending_bind']);
-            }
 
             // 确保用户已登录
             $user = Typecho_Widget::widget('Widget_User');

@@ -37,12 +37,17 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         // 确保 session 已启动
         $this->startSession();
 
-        // 生成 state 参数
+        // 生成 state 和 nonce 参数
         $state = bin2hex(random_bytes(16));
+        $nonce = bin2hex(random_bytes(16));
 
-        // 将 state 存储到 Session 中，有效期 5 分钟
+        // 将 state 和 nonce 存储到 Session 中，有效期 5 分钟
         $_SESSION['oidc_state'] = array(
             'value' => $state,
+            'expires_at' => time() + 300
+        );
+        $_SESSION['oidc_nonce'] = array(
+            'value' => $nonce,
             'expires_at' => time() + 300
         );
 
@@ -67,6 +72,7 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         $authorizeUrl .= '&redirect_uri=' . urlencode($redirectUri);
         $authorizeUrl .= '&scope=' . urlencode($pluginConfig->scope);
         $authorizeUrl .= '&state=' . urlencode($state);
+        $authorizeUrl .= '&nonce=' . urlencode($nonce);
 
         // 重定向到 OAuth2 授权页面
         $this->response->redirect($authorizeUrl);
@@ -97,17 +103,17 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
             $this->loginError('State 验证失败，可能存在 CSRF 攻击');
         }
 
-        // 获取 token
-        $token = $this->getAccessToken($code, $state);
+        // 获取 token（包含 ID Token）
+        $tokenData = $this->getAccessToken($code, $state);
 
-        if (empty($token)) {
-            $this->loginError('获取访问令牌失败');
+        if (empty($tokenData) || empty($tokenData['id_token'])) {
+            $this->loginError('获取 ID Token 失败');
         }
 
-        // 获取用户信息
-        $userInfo = $this->getUserInfo($token);
+        // 验证并解析 ID Token
+        $userInfo = $this->verifyIdToken($tokenData['id_token']);
         if (empty($userInfo)) {
-            $this->loginError('获取用户信息失败');
+            $this->loginError('验证 ID Token 失败');
         }
 
         // 处理用户登录
@@ -397,10 +403,11 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
     }
 
     /**
-     * 获取访问令牌
+     * 获取访问令牌和 ID Token
      * 
      * @param string $code 授权码
-     * @return string|false 访问令牌或false
+     * @param string $state state 参数
+     * @return array|false 包含 access_token 和 id_token 的数组或 false
      */
     private function getAccessToken($code, $state)
     {
@@ -425,24 +432,18 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
         $authString = $pluginConfig->clientId . ':' . $pluginConfig->clientSecret;
         $authHeader = 'Basic ' . base64_encode($authString);
 
-
         $headers = array(
             'Authorization: ' . $authHeader,
             'Content-Type: application/x-www-form-urlencoded'
         );
 
-
-
         // 构建请求体
         $postData = array(
             'grant_type' => 'authorization_code',
-            //'scope'=>'all',
             'code' => $code,
             'redirect_uri' => $redirectUri,
             'scope' => $pluginConfig->scope
         );
-
-        //var_dump($postData);
 
         // 发送请求
         $ch = curl_init();
@@ -462,64 +463,131 @@ class OidcTypecho_Action extends Typecho_Widget implements Widget_Interface_Do
 
         $responseData = json_decode($response, true);
 
-        if (json_last_error() !== JSON_ERROR_NONE || empty($responseData['access_token'])) {
+        if (json_last_error() !== JSON_ERROR_NONE || empty($responseData['id_token'])) {
             return false;
         }
 
-        return $responseData['access_token'];
+        return $responseData;
     }
 
     /**
-     * 获取用户信息
+     * 验证并解析 ID Token
      * 
-     * @param string $token 访问令牌
-     * @return array|false 用户信息数组或false
+     * @param string $idToken ID Token (JWT)
+     * @return array|false 用户信息数组或 false
      */
-    private function getUserInfo($token)
+    private function verifyIdToken($idToken)
     {
         $options = Typecho_Widget::widget('Widget_Options');
         $pluginConfig = $options->plugin('OidcTypecho');
 
-        // 确定用户信息端点 URL
+        // 解析 JWT（ID Token）
+        $parts = explode('.', $idToken);
+        if (count($parts) !== 3) {
+            error_log('OIDC: ID Token 格式错误');
+            return false;
+        }
+
+        // 解码 payload
+        $payload = base64_decode(strtr($parts[1], '-_', '+/'));
+        $claims = json_decode($payload, true);
+
+        if (json_last_error() !== JSON_ERROR_NONE || empty($claims)) {
+            error_log('OIDC: 无法解析 ID Token payload');
+            return false;
+        }
+
+        // 验证必需的声明
+        if (empty($claims['sub']) || empty($claims['iss'])) {
+            error_log('OIDC: ID Token 缺少必需的声明 (sub 或 iss)');
+            return false;
+        }
+
+        // 验证 issuer
         if (!empty($pluginConfig->discoveryUrl)) {
             $discoveryData = $this->getDiscoveryData($pluginConfig->discoveryUrl);
-            if ($discoveryData && isset($discoveryData['userinfo_endpoint'])) {
-                $userInfoUrl = $discoveryData['userinfo_endpoint'];
-            } else {
-                return false;
+            if ($discoveryData && isset($discoveryData['issuer'])) {
+                if ($claims['iss'] !== $discoveryData['issuer']) {
+                    error_log('OIDC: ID Token issuer 不匹配');
+                    return false;
+                }
             }
+        }
+
+        // 验证 audience（可能是字符串或数组）
+        if (empty($claims['aud'])) {
+            error_log('OIDC: ID Token 缺少 audience');
+            return false;
+        }
+
+        $audValid = false;
+        if (is_array($claims['aud'])) {
+            // audience 是数组，检查是否包含 client_id
+            $audValid = in_array($pluginConfig->clientId, $claims['aud']);
         } else {
-            $userInfoUrl = rtrim($pluginConfig->oauthUrl, '/') . '/oauth2/userinfo';
+            // audience 是字符串，直接比较
+            $audValid = ($claims['aud'] === $pluginConfig->clientId);
         }
 
-        // 构建请求头
-        $headers = array(
-            'Authorization: Bearer ' . $token
-        );
-
-        // 发送请求
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $userInfoUrl);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-
-        $response = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-
-
-        if ($httpCode != 200 || empty($response)) {
+        if (!$audValid) {
+            error_log('OIDC: ID Token audience 不匹配。期望: ' . $pluginConfig->clientId . ', 实际: ' . json_encode($claims['aud']));
             return false;
         }
 
-        $userInfo = json_decode($response, true);
-
-
-        if (json_last_error() !== JSON_ERROR_NONE || empty($userInfo)) {
+        // 验证过期时间
+        if (empty($claims['exp']) || $claims['exp'] < time()) {
+            error_log('OIDC: ID Token 已过期');
             return false;
         }
 
-        return $userInfo;
+        // 验证 nonce（防止重放攻击）
+        if (!$this->verifyNonce(isset($claims['nonce']) ? $claims['nonce'] : null)) {
+            error_log('OIDC: Nonce 验证失败');
+            return false;
+        }
+
+        // 返回用户信息
+        return $claims;
+    }
+
+    /**
+     * 验证 Nonce 参数
+     * 
+     * @param string|null $nonce 接收到的 nonce 值
+     * @return bool 验证是否通过
+     */
+    private function verifyNonce($nonce)
+    {
+        // 确保 session 已启动
+        $this->startSession();
+
+        if (empty($nonce)) {
+            return false;
+        }
+
+        // 从 Session 中获取存储的 nonce
+        if (empty($_SESSION['oidc_nonce'])) {
+            return false;
+        }
+
+        $storedNonceData = $_SESSION['oidc_nonce'];
+        if (!is_array($storedNonceData) || empty($storedNonceData['value'])) {
+            return false;
+        }
+
+        // 检查是否过期
+        if (time() > $storedNonceData['expires_at']) {
+            unset($_SESSION['oidc_nonce']);
+            return false;
+        }
+
+        // 比较 nonce 值（使用时间安全的比较方法）
+        $isValid = hash_equals($storedNonceData['value'], $nonce);
+
+        // 验证后删除 nonce（一次性使用）
+        unset($_SESSION['oidc_nonce']);
+
+        return $isValid;
     }
 
     /**
